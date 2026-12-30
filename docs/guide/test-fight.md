@@ -1,33 +1,33 @@
 # Test fight
 
-Load a second ship in [Preview](preview.md) and fire at it to see whether your weapons, shields and gunners work. Any ship's `.SoH` file will do.
+Load a second ship inside [Preview](preview.md) to verify your weapons, shields, and gunners under combat conditions. Any `.SoH` ship file works.
 
 ## Second ship
 
-- **Before the start:** click the arrow beside **Preview**, then **Choose Ship…** under **Enemy ship**. Both ships start with power, charged shields and crew at their stations.
-- **During Preview:** press **F6** and choose **Load Target…** on the **Target** page.
+- **Before starting Preview:** click the arrow beside **Preview**, then click **Choose Ship…** under **Enemy ship**. Both ships spawn powered up with charged shields and crew already at their stations.
+- **During Preview:** press **F6**, open the **Target** page, and click **Load Target…**.
 
-**Enemy behavior** decides whether it attacks, returns fire or stands still. To check only aim and range, choose **Stands still**. The others move both ships to open space.
+Use **Enemy behavior** to pick from four modes: **attacks until badly damaged**, **attacks until damaged**, **returns fire**, or **stands still**. Choose **stands still** to check aim and range alone; the other modes move both ships into open space.
 
-**Range** and quality are set in the same place. A new quality or behavior counts from the next time you load the ship.
+Set **Range**, **Bearing**, and **Enemy quality** on the **Target** page. Quality and behavior changes take effect the next time you load the target ship.
 
 ## Guns
 
-The **Guns** page lists each turret and bay with its ammunition and who is at it. It also says why a gun doesn't fire: nobody there, no charge, out of range, or something in the way.
+The **Guns** page lists every turret and bay along with its ammunition and assigned crew member. It also flags why any weapon refuses to fire: unmanned, uncharged, out of range, or obstructed.
 
-- **Crew fire** lets the crew shoot or holds them back.
-- To fire yourself, sit down at the turret and hold **F** or the left mouse button.
+- Toggle **Crew fire** to allow or suppress AI firing.
+- To fire manually while seated at a turret, hold **F** in **Classic keys**, or hold the **left mouse button** in **Modern keys** (**F** uses the held item in Modern keys).
 
-If it's your own hull, see [Turrets and bays](turrets-and-bays.md).
+If a weapon hits your own hull, inspect its firing map under [Turrets and bays](turrets-and-bays.md).
 
 ## Results
 
-The **Results** page shows hits and misses, the target's damage by system, its shields by side, and hits on your own ship. The estimate covers energy weapon bays only.
+The **Results** page tracks hits, misses, target system damage, shield strength per side, and incoming hits against your ship. Damage estimates cover energy weapon bays only.
 
-**Repair Both Ships** on the **Target** page starts over.
+Click **Repair Both Ships** on the **Target** page to reset the test.
 
 ## Limits
 
 - Tractor beams and harvesters have no effect.
-- In air, rounds fly as in space.
-- Your ammunition never runs out.
+- Atmospheric projectiles behave the same as in space.
+- Ammunition never runs out.

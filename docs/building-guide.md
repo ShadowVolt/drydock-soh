@@ -1,113 +1,111 @@
 # Building Guide and usage log
 
-The Building Guide is a panel in the window of a design. It has the steps for a full ship, from the first reference pictures to the test in the game. You can use all of Drydock without it.
+The Building Guide is an optional in-app checklist that walks you through a complete ship build, from reference images to in-game testing. Every Drydock feature works without it.
 
-If you are new to Drydock, first read [Getting started](getting-started.md). That page makes one small ship. The Building Guide is for a ship of your own. It tells you what comes next, and leaves the design to you.
-
-<!-- Picture: a design with the Building Guide open on a step. Labels: the stage and the number of the step, the facts, the check box, Back and Next. -->
+If you are new to Drydock, start with [Getting started](getting-started.md) to build and fly a quick starter ship. Come back here when you are designing a full ship and want a clear sequence to follow without locking down your creative choices.
 
 ## Open and close the panel
 
-Press **Shift+F1**, or use **Help › Building Guide**. The same key closes the panel. The key does not operate while you type in a text field.
+Press **Shift+F1** or choose **Help › Building Guide**. Press **Shift+F1** again to close it (the shortcut is ignored while typing in a text box).
 
-The panel stays open on all the workspace tabs. If it is open, it is also open in each new design.
+The panel stays open as you switch between workspace tabs and carries over into any new design you open.
 
 ## Steps
 
-There are 30 steps in 8 stages:
+The guide covers 30 steps organized into 8 stages:
 
-1. Plan the ship
-2. Shape the hull
-3. Choose the colors and materials
-4. Make the textures
-5. Lay out the inside
-6. Furnish, crew and light it
-7. Fit the systems
-8. Fly it
+1. **Planning**
+2. **Hull**
+3. **Colors and materials**
+4. **Textures**
+5. **Rooms**
+6. **Furniture, crew and light**
+7. **Systems**
+8. **Test flight**
 
-**Next** and **Back** go through the steps. **All Steps** shows the full list, where you can go to any step. Some steps have the word *Optional*, because many ships do not need them. The first time that you open the panel on a design, it shows the first step that you did not mark and that is not optional.
+Use **Next** and **Back** to move through the list, or click **All Steps** to jump directly to any step. Steps labeled **Optional** can be skipped for ships that do not need them. The first time you open the panel on a design, it lands on the first incomplete, non-optional step.
 
-Each step tells you:
+Each step lists:
 
 - what to do
-- when you are done
-- where to find it in Drydock
-- for some steps, why.
+- how to tell when you are done
+- where to find the relevant controls in Drydock
+- why the step matters (where helpful)
 
-**This design now** shows facts of your ship for the step, for example the number of triangles or the part of the memory limit that you use. The facts are only information. They do not complete a step.
+**Current design** displays live facts about your open ship that relate to the current step, such as triangle count or share of the memory limit. Those numbers are purely informational and never auto-complete a step.
 
-**Sequence.** Nothing is locked. You can do the steps in a different sequence, or not do them.
+Nothing is locked — work in any order or skip steps freely.
 
 ## Mark a step
 
-Select **I have done this step**. Only you do this. Drydock does not do it for you, and Claude has no tool for it.
+Check the **Done** checkbox when you finish a step. Marking is strictly manual: Drydock does not check boxes for you, and no AI tool can toggle them either.
 
-- Each mark is one undo step. Ctrl+Z takes it back.
-- The marks are in the `.SoH` file, in [Drydock's notes](guide/lost-work.md). If you give the file to other persons, they can see which steps are done. The final copy for the game has no notes.
-- If Drydock cannot read the notes of a design, you cannot mark a step. The panel tells you why.
+- Each toggle is one undo step (**Ctrl+Z** reverts it).
+- Progress is saved inside the `.SoH` file under [Drydock's notes](guide/lost-work.md). Anyone receiving your draft `.SoH` file can see which steps are checked. Finalized copies exported for OpenShores strip those notes out.
+- If Drydock cannot read a design's notes, the checkbox is disabled and the panel explains why.
 
 ## Notes
 
-Each step has a field for your own notes, with a maximum of 4,000 characters.
+Every step has a personal notes field holding up to 4,000 characters.
 
-- The notes stay on your computer. They are not in the ship, and Claude does not get them from the panel.
-- Save the design to keep them. Until the first save, the notes of a new design stay only while its tab is open.
-- Drydock finds the notes by the folder and the name of the design. After Save As, they go with the new file. If you move or rename the file outside Drydock, the panel does not find them.
+- Notes stay strictly on your computer — they are never written into the ship file and never passed to an AI assistant.
+- Save the design to keep your notes. For an unsaved design, notes remain only while that tab stays open.
+- Drydock matches notes to a design by its folder and filename. **Save As** carries them over to the new file, but moving or renaming the file outside Drydock disconnects them.
 
-## Claude
+## AI assistant integration
 
-Claude uses the same steps. If the panel is open, Claude can see which step you are on and which steps you marked. Thus you can ask: "Help me with this step."
+While the Building Guide panel is open, a connected assistant using Drydock's MCP tools can see which step you are on and which steps you have checked — so you can simply ask, "Help me with this step."
 
-To run Claude in the Drydock window, refer to [Claude pane](claude-pane.md).
+See [AI Assistant pane](claude-pane.md) to run Claude Code or Antigravity directly inside Drydock.
 
 ## Usage log
 
-The usage log records how the work on one ship goes: which steps take time, and what you and Claude do in them. Use it to compare two ships, or to see where the time goes.
+The optional usage log records how a single ship build progresses: time spent per step, edit counts, and MCP tool activity. Use it to compare builds or spot where your time goes.
 
-**Default.** The log is off until you start it. It is only for the design where you start it. It stays on your computer. Drydock never sends it.
+**Off by default:** Drydock does not record anything until you turn it on for a specific design. Logs stay on your computer and are never transmitted.
 
 ### Start the log
 
-1. Open the Building Guide.
-2. Open **Usage log**, below the step.
-3. If you want, type a name for the log.
-4. Click **Start Logging This Build**.
+1. Open the Building Guide panel.
+2. Expand **Usage log** beneath the current step.
+3. Optionally enter a label under **Log name (optional)**.
+4. Click **Start Log**.
 
-The log continues when you open the design again on a different day. After Save As, it continues with the new file.
+Recording resumes automatically when you reopen the design on another day, and follows the design after **Save As**.
 
 ### Log contents
 
-| Record | Contents |
+| Record | What is recorded |
 |---|---|
-| The start | The version of Drydock and of the steps, the type of operating system, a random number for the log, and the name that you typed |
-| Each step | When you opened it, how long it was open, how long you worked in it, and if you marked it, skipped it or left it |
-| The ship at the end of a step | The number of parts and triangles, the size of the design, the hull volume and the number of problems |
-| Your edits | The type of each edit and how many, for example "4 moves". Also the number of undos and redos |
-| Each call of Claude | The name of the tool, if it was successful, its duration, the size of the answer, if it changed the design, and the problems that it added and removed |
-| Tokens | The number of tokens that Claude used, for each model |
+| Session start | Drydock version, step-list version, operating system type, a random log ID, and the label you typed |
+| Step events | When you opened the step, total open time, active work time, and whether you marked, skipped, or left it |
+| Step snapshot | At the end of a step: part count, triangle count, design size, hull volume, and problem count |
+| Your edits | Edit categories and counts (for example, "4 moves"), plus undo and redo counts |
+| AI tool calls | Tool name, pass/fail status, duration, response size, whether it modified the design, and problems added or removed |
+| Token usage | Token counts per model reported by Claude Code |
 
-Each record also has its time. Work time stops when there is no edit and no call for 5 minutes.
+Every record carries a timestamp. Active work time pauses automatically after 5 minutes with no edits and no tool calls.
 
-**Tokens** come only from Claude in the [Claude pane](claude-pane.md). Claude Code counts them and gives the numbers to Drydock on your computer. If you have your own telemetry settings for Claude Code, Drydock does not change them, and the log has no tokens. A number that Drydock does not know shows as "unknown", and not as zero.
+**Tokens** are recorded only when you run Claude Code inside the [AI Assistant pane](claude-pane.md). Claude Code counts tokens locally and shares totals with Drydock. If you have custom telemetry settings configured for Claude Code, Drydock leaves them untouched and omits token counts. Unknown counts are recorded as `unknown`, never `0`.
 
 ### Excluded data
 
-- What you write to Claude, what Claude answers, and the text in the terminal.
-- What a tool of Claude gets or gives. Only its name and the size of its answer are recorded.
-- The names of ships, files, folders and accounts.
-- Logins, keys and passwords.
-- Shapes, pictures and textures.
+- Your prompts, assistant replies, and terminal text.
+- Tool arguments and return values (only tool names and response sizes are logged).
+- Ship, file, folder, and account names.
+- Logins, API keys, and passwords.
+- Geometry, images, and textures.
 
-The name that you type for the log is the only free text in it. If the ship is a secret, do not use its name there.
+The custom log label you enter is the only free-text field in the log. Avoid typing a secret ship name there.
 
 ### Log location
 
-Click **Show Log File** in the panel. The logs are in the `usage` folder of the settings folder of Drydock: `%APPDATA%\Drydock\usage` on Windows and `~/.config/Drydock/usage` on Linux. Each log is one text file with the ending `.jsonl` and a random name. You can open it in a text editor.
+Click **Show Log File** in the panel to reveal your logs inside Drydock's `usage` settings folder: `%APPDATA%\Drydock\usage` on Windows and `~/.config/Drydock/usage` on Linux. Each log is a plain-text `.jsonl` file with a random filename that opens in any text editor.
 
-The file builds.json in the same folder tells Drydock which log is for which design. It holds the folders and the names of your designs. If you give a log to a different person, give only the `.jsonl` file.
+The file builds.json in the same folder maps each log to its design and contains your design folders and filenames. If you share a log, share only the `.jsonl` file — never builds.json.
 
 ### Stop or delete the log
 
-- **Turn Logging Off** stops the log and keeps the file. **Turn Logging On** continues it.
-- **Delete Log…** deletes the file. Drydock asks you first. You cannot get the log back. The ship and your notes stay.
-- If you closed a new design and did not save it, the panel cannot find its log again. Close Drydock and delete the file from the `usage` folder. To delete all the logs, delete the full folder.
+- **Turn Off Log** pauses recording and keeps the file. **Turn On Log** resumes it.
+- **Delete Log…** permanently removes the `.jsonl` file after confirmation while leaving your ship and notes untouched.
+- If you close an unsaved new design, the panel can no longer locate its log. Close Drydock and remove the file from the `usage` folder manually, or delete the entire folder to clear all logs.

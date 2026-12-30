@@ -1,143 +1,146 @@
 # Core
 
-The core is the part of Drydock that knows what a design is. It reads and writes `.SoH` files, holds the open design with its undo history, does the edits, runs the checks and draws the renders. It is written in Rust and compiled to one WebAssembly module.
+The core is the engine behind Drydock. Written in Rust and compiled to WebAssembly, it parses and writes `.SoH` files, stores the open design and undo history, executes edits, runs checks, and renders previews.
 
-This page tells how the parts work together, what happens when the core fails, and how to build the core. To change the core, refer to [Add to the core](add-to-the-core.md). To test it, refer to [Testing](testing.md#rust-core). To use its functions from a script, refer to [Core library](library.md).
+This page covers how the core integrates with the app, how it handles refusals and failures, and how to build it. To extend the core, see [Add to the core](add-to-the-core.md). To run its tests, see [Testing](testing.md#rust-core). To call it from scripts or the CLI, see [Core library](library.md).
 
-## Parts and languages
+## Architecture and languages
 
-| Part | Language | Location |
+| Component | Language | Location |
 |---|---|---|
-| The core: file format, document and undo, companion, edits, geometry, checks, textures, renders, import and export | Rust | `packages/core-rs/rust/src/` |
-| The boundary: the exports of the module, and the only `unsafe` code | Rust | `packages/core-rs/rust/src/boundary.rs` |
-| The loader and the wire format | TypeScript | `packages/core-rs/src/loader.ts`, `packages/core-rs/src/wire.ts` |
-| The api: the functions that the app, the tools and scripts call | TypeScript, over the module | `packages/core-rs/src/api/` |
-| The app: windows, view, panels and files | TypeScript | `packages/app` |
-| The tools for Claude, and the `soh` command line | TypeScript | `packages/tools` |
-| The standalone MCP server | TypeScript | `packages/mcp` |
+| Core engine: file format, document and undo history, companion data, edits, geometry, checks, textures, rendering, import/export | Rust (4-crate workspace in `packages/core-rs/rust/Cargo.toml`: root `drydock_core` plus `crates/js`, `crates/engine`, `crates/preview`) | `packages/core-rs/rust/src/` |
+| FFI boundary: module exports and the only allowed `unsafe` code | Rust | `packages/core-rs/rust/src/boundary.rs` |
+| WASM loader and binary wire protocol | TypeScript | `packages/core-rs/src/loader.ts`, `packages/core-rs/src/wire.ts` |
+| Curated API used by the app, tools, and scripts | TypeScript (over WASM) | `packages/core-rs/src/api/` |
+| Desktop app: windows, viewport, panels, file dialogs | TypeScript | `packages/app` |
+| MCP tools and the `soh` CLI | TypeScript | `packages/tools` |
+| Standalone MCP server | TypeScript | `packages/mcp` |
 
-The constants of the api, for example the limits and the texts of the guide, stay in TypeScript (`packages/core-rs/src/api/constants.ts`, `packages/core-rs/src/api/tables.ts`). A page can thus read them before the module is loaded. A test compares the constants that Rust also has with those of Rust (`packages/core-rs/test/api-constants.test.ts`).
+Shared API constants—such as limits and guide text—live in TypeScript (`packages/core-rs/src/api/constants.ts`, `packages/core-rs/src/api/tables.ts`) so UI pages can read them before loading WASM. `packages/core-rs/test/api-constants.test.ts` checks that constants duplicated in Rust match exactly.
 
-## Window, workers and module
+## Process, workers, and WASM instances
 
-Each tab of the app has three places that run the core. Each one has its own instance of the module, with its own memory.
+Each app tab runs three isolated WebAssembly instances, each using separate linear memory:
 
-| Place | Contents | Work |
+| Host | State | Responsibility |
 |---|---|---|
-| The document worker (`packages/app/src/worker/doc-worker.ts`) | The document: the design, its companion and the undo history | Does each edit, undo and redo, the tool calls of Claude, the start and the end of a save |
-| The page (`packages/app/src/renderer/worker-host.ts`) | A copy of the design | Draws the view and answers its own questions, for example what is under the pointer |
-| The check worker (`packages/app/src/worker/check-worker.ts`) | A copy of the design | Runs the checks |
+| Document worker (`packages/app/src/worker/doc-worker.ts`) | Authoritative document: design, companion data, and undo history | Applies edits, undo/redo, MCP tool calls, and save begin/commit steps |
+| Renderer page (`packages/app/src/renderer/worker-host.ts`) | Mirror copy of the design | Draws the viewport and answers local queries such as picking |
+| Check worker (`packages/app/src/worker/check-worker.ts`) | Mirror copy of the design | Runs design checks |
 
-**Document owner.** The document worker owns the document. No other place changes it. A change goes this way:
+**Single document owner.** Only the document worker mutates the document:
 
-1. The page or Claude asks the document worker for an edit.
-2. The core in the worker does the edit. It gives a record of the change and a patch. The patch is bytes. It holds only what is different.
-3. The page and the check worker put the patch into their copies.
-4. The page draws again only what the record names. The check worker runs the checks and sends the result.
+1. The renderer or Claude requests an edit from the document worker.
+2. The worker's core executes the edit and emits a change record plus a compact binary patch containing only what changed.
+3. The renderer and check worker apply that patch to their mirror copies.
+4. The renderer redraws only the items listed in the change record, while the check worker re-runs checks and reports updated results.
 
-If a copy does not agree with a patch, the page asks for the whole design again.
+If a mirror fails to stay in sync with a patch, the renderer requests a full snapshot of the design.
 
-The main process of the app also has an instance of its own, for small jobs that need no open design, for example to make a new prop library.
+The Electron main process also maintains a small core instance for design-independent tasks such as creating a new prop library.
 
-Three long jobs run in a thread of their own, so that the worker can continue to answer: the check with the exact compressed size (`packages/app/src/worker/exact-checks.ts`), the pass of Finalize (`packages/app/src/worker/finalize-run.ts`), and the seams of a part with more than 12,000 triangles (`packages/app/src/worker/seams-run.ts`).
+Six long-running operations execute on dedicated worker threads so the check and document workers stay responsive:
 
-The first check after a change uses an estimate of the compressed size. The check with the exact size comes after it only when the exact size can change the answer (`exactCanMatter`). Finalize always uses the exact size.
+- **Spawned by `check-worker.ts`:** exact compressed-size checks (`packages/app/src/worker/exact-checks.ts`).
+- **Spawned by `doc-worker.ts`:** Finalize (`packages/app/src/worker/finalize-run.ts`), seam detection on parts exceeding 12,000 triangles (`packages/app/src/worker/seams-run.ts`), walkable-space fitting (`packages/app/src/worker/fit-run.ts`), turret arc sweeps (`packages/app/src/worker/sweep-run.ts`), and `draw_picture` runs of 2,000,000 pixel-steps or more (`packages/app/src/worker/draw-run.ts`).
 
-The standalone server and the command line have no window. They run the module in their own Node process.
+The initial check after an edit uses a fast compressed-size estimate. The exact compressed-size check runs afterward only when the exact value could change the outcome (`exactCanMatter`). Finalize always computes the exact size.
 
-### Ops, handles and patches
+The standalone MCP server and `soh` CLI have no window and run a single core instance directly in their Node.js process.
 
-- The loader calls the module by the name of an **op**, for example `doc.edit`. Arguments and answers cross as bytes in the wire format (`packages/core-rs/rust/src/wire.rs`).
-- A design in TypeScript is a **handle**: an object that stands for a design in the module. Its fields are read from the module when you read them. If you read each part of a large design in a loop, that is slow. Ask a question of the core instead.
-- A **question** is an op that reads a design and gives a small answer. The page asks its questions through `questions` (`packages/core-rs/src/api/questions.ts`).
+### Ops, handles, and patches
 
-`packages/core-rs/SWITCH.md` holds the exact rules: who frees a handle, when two objects are the same, what is in a patch, and the steps of a save.
+- The loader invokes module entry points by **op** name (for example, `doc.edit`). Inputs and outputs cross the boundary as binary payloads in the wire format (`packages/core-rs/rust/src/wire.rs`).
+- A design in TypeScript is a **handle** referencing data inside WASM memory. Accessing fields reads lazily across the boundary, so iterating over every part of a large ship in TypeScript is slow—use a core question instead.
+- A **question** is a read-only op that computes and returns a compact answer. The renderer issues queries through `questions` (`packages/core-rs/src/api/questions.ts`).
 
-## Failures
+See `packages/core-rs/SWITCH.md` for exact ownership rules, handle lifetimes, object identity, patch contents, and save sequencing.
 
-**Refusal.** A refusal is not a failure. When an edit is not possible, the core refuses it in words, and the design stays as it was. The same is true for a file that is too large for the memory. When a design takes 3.5 GiB in the module, the core refuses an edit that makes it larger. Nothing is lost. Undo and save continue to work.
+## Refusals and failures
 
-**Failure.** This is an error in the core itself. The instance of the module is then of no more use. What happens next depends on the place:
+**Refusal.** Refusals are normal, recoverable outcomes. When an edit is invalid or would push design memory in the module past 3.5 GiB, the core returns a clear explanation and leaves the design untouched. Undo and save continue to work normally.
 
-| Place | Response | Kept | Lost |
+**Failure.** A failure is an internal error (such as a trap or panic) inside the core itself, rendering that WASM instance unusable. Recovery depends on where the failure occurs:
+
+| Host | Recovery | Preserved | Lost |
 |---|---|---|---|
-| The document worker | It starts a new worker, and opens the design that the page holds | The design, with its companion and its unsaved paint | The undo history. It starts again. |
-| The page | It starts the module of the page again, and asks the worker for the design | The design and the undo history | Nothing |
-| The check worker | It answers that check with the reason. The next change starts a new core. | The design and the undo history | Nothing |
-| The main process | It writes the error to its log. The next job starts a new core (`packages/app/src/main/core-again.ts`). | The design and the undo history | The job that was running |
+| Document worker | Spawns a fresh worker and reloads the design snapshot held by the renderer | Design, companion data, and unsaved paint | Undo history (resets) |
+| Renderer page | Reinitializes its core instance and fetches the design from the document worker | Design and undo history | Nothing |
+| Check worker | Reports the failure reason for that check and restarts the core on the next edit | Design and undo history | Nothing |
+| Main process | Logs the error and restarts the core on the next job (`packages/app/src/main/core-again.ts`) | Design and undo history | Only the interrupted job |
 
-The status bar tells the user about the first two. If the document worker stops more than three times in one minute, Drydock does not start it again for that tab. If the core of the page fails three times in one minute, the view stays stopped. The status bar continues to say this, and the user can still save.
+The status bar notifies the user after document-worker or renderer restarts. If the document worker crashes more than three times in a minute, Drydock stops restarting it for that tab. If the renderer core fails three times in a minute, the viewport stays paused while saving remains available.
 
-When the core of the document worker fails, main writes `core-failure.json` in the settings folder. This file holds the words of the error and what was asked of the design since it was opened: at most 2,000 requests, with at most 32 MiB of files and pictures. Use it to make the failure happen again. The file holds data of the user's design, so ask the user before you put it in a public report. Each new failure replaces the file.
+When the document worker's core fails, the main process writes `core-failure.json` to the settings folder. It records the error message and up to 2,000 requests (capped at 32 MiB of files and images) made since the design was opened so the crash can be reproduced. Because it contains design data, ask the user before sharing it publicly. Each new failure overwrites the previous file.
 
 ## Build the core
 
-You need the Rust tools only when you change the Rust code. The two built modules are in the repository, and `npm ci` does not build them.
+You only need Rust if you modify the core's Rust source. The repository commits both compiled WASM modules, and `npm ci` does not rebuild them.
 
 ### Tools
 
-| Tool | Version | Use |
+| Tool | Version | Purpose |
 |---|---|---|
-| Rust, with `cargo` | 1.100.1 | All builds. Install it with rustup. |
-| The target `wasm32-unknown-unknown` | Of the same Rust | All builds |
-| clippy | Of the same Rust | The lint of the crate |
-| Node | 22 or newer | The build scripts |
+| Rust + `cargo` | `1.100.1` | All Rust builds (install via `rustup`) |
+| `wasm32-unknown-unknown` target | Matching Rust version | WebAssembly compilation |
+| `clippy` | Matching Rust version | Linting |
+| Node.js | 22 or newer | Build scripts |
 
 ```bash
 rustup toolchain install 1.100.1 --component clippy --target wasm32-unknown-unknown
-rustup override set 1.100.1        # In the root of the checkout: this folder then uses this version.
+rustup override set 1.100.1        # Pin the toolchain for this checkout.
 ```
 
-On Windows, the toolchain `1.100.1-x86_64-pc-windows-gnu` works. The build script takes `cargo` from `.cargo/bin` in your home folder, or from the `CARGO` variable. It prints the version that it uses. It does not refuse a different version, so read that line.
+On Windows, `1.100.1-x86_64-pc-windows-gnu` works well. The build script locates `cargo` in `~/.cargo/bin` or via the `CARGO` environment variable, and prints the version it invokes without rejecting mismatches—check that output line.
 
-The crate has three dependencies: `zlib-rs` 0.6.10, and `zune-jpeg` 0.5.19 with its `zune-core` 0.5.6, which read JPEG pictures. Their source is in `packages/core-rs/rust/vendor/`, so a build downloads nothing.
+All three Rust dependencies are vendored under `packages/core-rs/rust/vendor/` (`zlib-rs` 0.6.10, `zune-jpeg` 0.5.19, and `zune-core` 0.5.6 for JPEG decoding), so builds require no network access.
 
 ### Quick module
 
-1. Build a module into a file of your own. The `target` folder is not in git.
+1. Compile a local module outside git (`target/` is gitignored):
 
    ```bash
    node packages/core-rs/build/local.mjs --loop --out packages/core-rs/rust/target/mine.wasm
    ```
 
-2. Give the full path of the file in `SOH_CORE_WASM`. The tests, the tools, the command line and the build of the app then use it in place of the committed module.
+2. Point `SOH_CORE_WASM` to its absolute path so tests, tools, the CLI, and app builds load it instead of the committed module:
 
    ```bash
    export SOH_CORE_WASM="$PWD/packages/core-rs/rust/target/mine.wasm"
    npm run app
    ```
 
-Drydock's answers with a quick module are the same as with the release module. Only its speed is different. There are two quick builds:
+Quick modules produce identical results to the release module; only performance differs. Two profiles are available:
 
-- `--loop` compiles again only what changed. Use it while you work. The module is slow.
-- `--merge` takes some minutes to build. Its first check takes about 5 to 7 % more time than that of the release module, and other work, for example decimate, up to half more. Use it when you try the app for a longer time.
+- `--loop` — fast incremental rebuilds while iterating (`opt-level = 1`, `codegen-units = 64`); noticeably slower at runtime.
+- `--merge` — compiles with `[profile.merge]` (same `opt-level = 3` and `codegen-units = 16` as `[profile.release]`) and skips Binaryen `wasm-opt -O1` (as does `--no-wasm-opt`) for faster local iteration. Good for longer interactive testing.
 
-Do not measure speed with a quick module, and do not commit one. A packaged app must use the committed module. When `SOH_CORE_WASM` is set, the build of the app prints a warning.
+Never benchmark with a quick module or commit one. Packaged releases must use the committed module, and app builds warn whenever `SOH_CORE_WASM` is set.
 
-Do not forget the variable. If you change the Rust code and do not set it, all tests in TypeScript use the committed module, which does not have your change.
+Remember to export `SOH_CORE_WASM` after changing Rust code—otherwise TypeScript tests silently execute the committed module without your changes.
 
 ### Release module
 
-The release module is `packages/core-rs/core-rs.wasm`. It is the one that users get. The Rust core is organized as a 4-crate Cargo workspace (`drydock_js`, `drydock_engine`, `drydock_preview`, and `drydock_core`) compiled with 16 LLVM codegen units and then optimized with pinned Binaryen `wasm-opt -O1` (`packages/core-rs/build/wasm-opt.mjs`), cutting clean build time from ~19 min to ~5 min (and incremental release rebuilds to ~1 min for edits in `api/` or `preview/`), shrinking gzipped size by ~18%, and running 1.7x to 2.3x faster than a single codegen unit.
+Users run `packages/core-rs/core-rs.wasm`. The Rust core is split across a 4-crate Cargo workspace (`drydock_js`, `drydock_engine`, `drydock_preview`, and `drydock_core`) compiled with 16 LLVM codegen units and post-processed with pinned Binaryen `wasm-opt -O1` (`packages/core-rs/build/wasm-opt.mjs`). This cuts clean builds from ~19 minutes to ~5 minutes (incremental release rebuilds for `api/` or `preview/` edits take ~1 minute), shrinks gzipped output by ~18%, and runs 1.7×–2.3× faster than a single codegen unit.
 
-Install the pinned Binaryen binary once per machine (verified by SHA-256; normal builds stay offline):
+Install the pinned Binaryen binary once per machine (SHA-256 verified; normal builds stay offline):
 
 ```bash
 node packages/core-rs/build/wasm-opt.mjs install
 ```
 
-Build the release module alone (for app releases) or both modules (when harness ops also change):
+Build the release module alone, or rebuild both release and harness modules when harness ops change:
 
 ```bash
 node packages/core-rs/build/local.mjs          # Release core-rs.wasm only, plus hashes.
 node packages/core-rs/build/local.mjs --both   # Also rebuilds core-rs-harness.wasm.
 ```
 
-Commit the rebuilt module(s) together with `packages/core-rs/src/core-rs.bytes.ts`. `packages/core-rs/README.md` has all the options of the build, the cache and the profiles.
+Commit the rebuilt `.wasm` module(s) alongside `packages/core-rs/src/core-rs.bytes.ts`. See `packages/core-rs/README.md` for full build flags, caching, and profile details.
 
-The release module of 2026-12-22 has 21,852,562 bytes. Compressed with `gzip -9`, it has 7,771,816 bytes.
+The committed WebAssembly modules are `packages/core-rs/core-rs.wasm` (`32,854,946` bytes, ~32.85 MB) and `packages/core-rs/core-rs-harness.wasm` (`39,516,737` bytes, ~39.52 MB).
 
-The table gives the speed of an earlier module of the same day, which had 16,575,764 bytes. Each time is the median of five rounds, in milliseconds, measured with Node 23.4 on an Intel Core i7-10750H. Nothing else used the computer. Each round starts with a new instance of the module.
+Median timings (in milliseconds) for an earlier 16,575,764-byte module from 2026-12-22—5 rounds each on Node 23.4, Intel Core i7-10750H, idle machine, fresh module instance per round:
 
 | Design | Open | First check | Check after one edit | Save |
 |---|---|---|---|---|
@@ -146,18 +149,18 @@ The table gives the speed of an earlier module of the same day, which had 16,575
 
 ### Module scan
 
-Each build script that gives out a module first runs `packages/core-rs/build/scan.mjs` on it. The scan refuses a module in which the compiler copied a method of the memory allocator into another function.
+`packages/core-rs/build/local.mjs` records allocator-writer indices via `writers()`, passes `--no-inline` through `wasm-opt`, and runs `packages/core-rs/build/scan.mjs` to reject any binary where the compiler inlined an allocator method into another function. Note that `packages/core-rs/build/build.sh` does not run `scan.mjs` or pass `--no-inline`.
 
-The reason is a fault in the compiler. If it makes such a copy, it can take the size that the allocator keeps before each block for a value that nobody wrote. Then the module stops when it frees that block, or it loses the memory. Tests can miss this, because it depends on how the compiler arranged the code. The scan reads the finished module and finds each copy.
+This guards against a compiler codegen bug: inlined allocator methods can misread the block-size header before an allocation, causing traps or memory leaks on free. Because that bug depends on code layout, tests can miss it; the static scan catches every occurrence.
 
-If the scan refuses your module:
+If the scan rejects your build:
 
-1. Make sure that the allocator's methods in `packages/core-rs/rust/src/boundary.rs` still have `#[inline(never)]`.
-2. Make sure that no profile in `packages/core-rs/rust/Cargo.toml` turns on link-time optimization (`lto`).
-3. To see the names of the functions, refer to "The scan of each module" in `packages/core-rs/README.md`.
+1. Verify allocator methods in `packages/core-rs/rust/src/boundary.rs` still carry `#[inline(never)]`.
+2. Verify no profile in `packages/core-rs/rust/Cargo.toml` enables link-time optimization (`lto`).
+3. Inspect the offending function names using the instructions in "The scan of each module" in `packages/core-rs/README.md`.
 
-## Reasons for Rust
+## Why Rust
 
-- **Memory.** A mesh is a few columns of numbers. In TypeScript, each corner and each face would be an object, and a design at the size limit of the game would take much more memory than the game itself uses for it.
-- **Time.** The checks run after each edit, also on a large ship.
-- **One result everywhere.** The core rounds its numbers in the same way on each computer.
+- **Memory efficiency.** Meshes use compact columnar arrays instead of per-vertex/per-face JS objects, keeping designs at the game's memory ceiling well below JS heap overhead.
+- **Speed.** Checks execute after every edit, including on large ships.
+- **Cross-platform determinism.** Math routines round identically across operating systems and CPUs.

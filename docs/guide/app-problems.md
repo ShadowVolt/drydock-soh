@@ -2,49 +2,49 @@
 
 ## No 3D view
 
-The graphics driver doesn't give Drydock what it needs. Install the newest driver from the maker of your graphics card. Until then, files still open and save.
+Your graphics driver is missing features Drydock needs. Install the latest driver from your graphics card manufacturer. Until then, you can still open and save files normally.
 
 ## Slow window
 
-- Close tabs you don't need. Each takes about as much memory as a window of its own.
-- Turn off **As in Game** while you model.
+- Close tabs you do not need. Each tab uses roughly as much memory as a separate window.
+- Turn off **As in Game** while modeling.
 
 ## Slow Preview
 
-Under **Preferences › View**, set the clouds in Preview to **Old** and the planets to **Medium** or **Simple**. You can change both during Preview too.
+Under **Edit › Preferences… › View**, set **Clouds in Preview** to **Old** (instead of **New**) and **Planets in Preview** to **Medium** or **Simple** (instead of **Automatic** or **Full**). You can also adjust both settings while Preview is running.
 
 ## Dead keys
 
-- **Text field:** it takes the keys as long as the cursor is in it. Click the view.
-- **Open tool or running move:** press **Esc**.
-- **Wrong mode:** many keys work only in edit mode or only outside it. **Tab** switches.
-- **Changed key:** search for the command under **Preferences › Input** and click **Reset**.
+- **Text field focused:** Keyboard input goes to the active field until you click back into the viewport.
+- **Active tool or running transform:** Press **Esc** to cancel it.
+- **Wrong mode:** Many shortcuts work only in edit mode or only outside it. Press **Tab** to switch modes.
+- **Changed shortcut:** Search for the command under **Edit › Preferences… › Input** and click **Reset**.
 
-For a trackpad, turn on **Emulate 3-button mouse** there. **Alt**-drag then turns the view.
+On a trackpad, turn on **Emulate 3-button mouse** under **Edit › Preferences… › Input** so **Alt**-drag orbits the view.
 
 ## Failed update
 
-Try **Help › Check for Updates…** again later. If it still fails, install the new version from the download page over the old one. The zip and tar.gz versions can't update themselves.
+Try **Help › Check for Updates…** again later. If it still fails, download and install the latest release over your existing copy. Zip and tar.gz archives cannot update themselves.
 
 ## Linux start
 
-- **AppImage:** install FUSE 2 (`libfuse2`, on Ubuntu 24.04 `libfuse2t64`), or start it with `--appimage-extract-and-run`.
-- **tar.gz on Ubuntu 24.04:** use the AppImage, or start `./drydock --no-sandbox`.
+- **AppImage:** Install FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04), or launch with `--appimage-extract-and-run`.
+- **tar.gz on Ubuntu 24.04:** Use the AppImage, or launch `./drydock --no-sandbox`.
 
 ## Mods and Play with Mods
 
-- **OpenShores not found:** Open **Tools › Mods…** and click **Browse…** next to **Play with Mods** to select your OpenShores executable if it isn't in a default install folder.
-- **Public server blocked with unsigned mods:** Unsigned mods and **Dev Mod Folders** are local-only (Preview and allowlisted RFC1918 private IPv4 servers). Disable unsigned mods and remove dev folders before joining a public multiplayer server.
-- **Mod marked broken:** Check the error message on its row in **Tools › Mods…** (usually a missing file, SHA-256 mismatch, or invalid `mod.json`). For dev folders, rebuild and click **Validate & Reload All**.
+- **OpenShores not found:** Open **Tools › Mods…** and click **Browse…** next to **Play with Mods** to select your OpenShores executable if it is outside the default install path.
+- **Public server blocked with unsigned mods:** Unsigned mods and **Dev Mod Folders** are local-only (Preview and allowlisted RFC1918 private IPv4 servers). Disable unsigned mods and remove dev folders under **Tools › Mods… › Advanced** before joining a public multiplayer server.
+- **Mod marked broken:** Check the error message on that mod's row in **Tools › Mods…** (usually a missing file, SHA-256 mismatch, or invalid mod.json manifest). For **Dev Mod Folders**, rebuild and click **Validate & Reload All** under **Tools › Mods… › Advanced**.
 
-See [Mods and Play with Mods](mods.md) for more detail.
+See [Mods and Play with Mods](mods.md) for details.
 
 ## Bug reports
 
-Open the ship that shows the problem and choose **Help › Copy Diagnostics…**. Read the text, copy it and add what you did, what happened and what you expected. [Try a build](../try-a-build.md) has the details. Drydock sends nothing by itself.
+Open the ship that reproduces the issue and choose **Help › Copy Diagnostics…**. Review the copied text, then add what you did, what happened, and what you expected. See [Try a build](../try-a-build.md) for details. Drydock never sends anything automatically.
 
 ## Unsupported
 
 - Buildings: Drydock is for spacecraft only.
-- macOS: there is a version for Windows and one for Linux.
-- Finalizing without the game: the last step is always done there.
+- macOS: Builds are available for Windows and Linux only.
+- Finalizing without OpenShores: The final step always runs in the game.

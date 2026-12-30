@@ -1,36 +1,36 @@
 # Slow ship
 
-Give the maneuver drive more volume: **Systems** tab, **Volumes and modules**, **Maneuver drive**. The line under the slider shows the acceleration. The game calls a ship SLOW under 200 m/sec² and FAST from 500.
+Increase your **Maneuver drive** volume under **Systems** › **Volumes and modules**. The readout directly beneath the slider shows acceleration. OpenShores classifies acceleration below 200 m/sec² as **SLOW** and 500 m/sec² or above as **FAST**.
 
-A quarter of the hull volume is plenty for most ships. If yours has that much and is still slow, look at the armor.
+Allocating roughly a quarter of your hull volume works well for most ships. If you already meet that mark and still feel sluggish, check your armor first.
 
 ## Slow in space
 
-- **Power:** a larger drive uses more. Open **Full report**. If a line there says NEEDED to Meet Idle Demand, give **Power plant** that much more.
-- **Framework:** the volume you add to the drive comes out of **Framework** first, and the ship loses structural hits with it. To keep them, lower another slider by as much.
-- **Armor:** it makes the whole hull heavier. With 5% of the volume in armor, the empty hull weighs twice as much, with 10% three times.
-- **FTL drive:** it weighs hardest on small ships. It needs about a quarter of a 1,400 m³ hull, but only a tenth of a 5,000 m³ one.
+- **Power:** A larger drive draws more power. Open **Full report**; if any line reads **NEEDED to Meet Idle Demand**, add at least that much volume to **Power plant**.
+- **Framework:** Extra drive volume pulls from **Framework** first, lowering structural hit points. Lower another slider by the same amount to keep your current hits.
+- **Armor:** Armor multiplies empty hull weight. Putting 5% of volume into armor doubles the empty hull weight; 10% triples it.
+- **FTL drive:** Weight penalty hits small ships hardest. An FTL drive needs roughly a quarter of a 1,400 m³ hull, compared to about a tenth of a 5,000 m³ hull.
 
-A ship that turns slowly needs the same, because turning follows the acceleration.
+Turn rate scales with acceleration, so increasing maneuver drive volume also fixes sluggish turning.
 
 ## Enlarged hull
 
-After you enlarge the hull, the ship is slower than before. A larger hull is heavier, and its new volume belongs to no system yet. **Apply** puts all of it into **Framework**. Raise **Maneuver drive** afterward.
+Enlarging a hull slows the ship down because the bigger hull is heavier and added volume starts unassigned. Clicking **Apply** puts all newly gained volume into **Framework**, so raise **Maneuver drive** afterward.
 
-**Set starter volumes** shares out everything at once, but it is only offered while no system has any volume.
+**Set starter volumes** allocates every system at once, but only appears while no system has any volume assigned.
 
 ## Slow in air
 
-Choose **Atmospheric** or better under **Streamlining**, in the **Ship** half of the **Systems** tab. In a home world's air, an Unstreamlined hull is braked above 152 m/s and an Atmospheric one above 215, however strong the drive is. Staying above that damages the ship.
+In the **Ship** section of **Systems**, set **Streamlining** to **Atmospheric** or better. In a home world's atmosphere, OpenShores brakes an **Unstreamlined** hull above 152 m/s and an **Atmospheric** hull above 215 m/s regardless of drive strength. Exceeding those speeds damages your ship.
 
 ## Slow lift-off
 
-Upward, a ship has 16% of its acceleration. When the report says WEAK, that is under 10 m/sec², and the ship may not get off the ground on a world with ordinary gravity. Here too, enlarge the drive.
+Vertical lift-off thrust is 16% of main acceleration. A report warning of **WEAK** lift-off means under 10 m/sec², which can prevent takeoff under standard gravity. Enlarge **Maneuver drive** to clear it.
 
 ## Fading thrust
 
-With more than 100 m³ in **Power plant** and **Maneuver drive** together, the engines drift out of tune unless someone at an engineer station keeps tuning them. Add one, with a [berth and a crew path](stations-and-crew.md) to it.
+When **Power plant** and **Maneuver drive** together exceed 100 m³, engines drift out of tune unless someone actively tunes them at an engineer station. Add an engineer station with a [berth and crew path](stations-and-crew.md).
 
 ## Ship quality
 
-The figures hold for the quality set under **Chosen quality**, and Preview flies at the same one. A ship built from poorer parts is slower. Type the quality you build with.
+All performance numbers assume the tier selected in **Chosen quality**, and Preview flies at that same tier. Ships built from lower-quality components run slower, so set **Chosen quality** to match what you actually build with.

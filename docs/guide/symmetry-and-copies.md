@@ -1,43 +1,43 @@
 # Symmetry and copies
 
-| Wish | Use |
+| Goal | Tool |
 |---|---|
-| Both halves of one part alike | **Symmetry**, over the view |
-| A part on one side, and its mirror image on the other | **Both Sides**, under **Item** |
-| The same, with lettering that reads right | **Object › Mirror Copy** |
-| Several copies that change together | **Object › Duplicate Linked**, **Alt+D** |
-| Copies that have nothing to do with each other | **Object › Duplicate**, **Shift+D** |
-| A row, or a ring around an axis | **Array**, on the tool shelf |
-| Several parts that move as one | **Object › Group…**, **Ctrl+G** |
+| Keep both halves of one part identical | **Symmetry** (above the viewport) |
+| Mirror a part across the ship's centerline | **Both Sides** (under **Item**) |
+| Mirror a part across the ship with readable lettering | **Object › Mirror Copy** |
+| Create copies that update together | **Object › Duplicate Linked** (**Alt+D**) |
+| Create independent copies | **Object › Duplicate** (**Shift+D**) |
+| Build a row or radial ring | **Array** (tool shelf) |
+| Move multiple parts as one unit | **Object › Group…** (**Ctrl+G** or **Shift+G**) |
 
 ## Symmetry
 
-A new shape across the middle of the ship has **Symmetry** on. What you do to one half also happens on the other.
+New shapes placed across the ship's centerline start with **Symmetry** turned on, so edits on one half mirror onto the other. Use the **X**, **Y**, and **Z** axis buttons beside **Symmetry** in the viewport header to mirror across width, length, or height—not just port and starboard.
 
-On a part that stands to one side, **Symmetry** mirrors about the part's own middle, not the ship's. For the other side, use **Both Sides**.
+On an off-center part, **Symmetry** mirrors across that part's local center instead of the ship's centerline. To duplicate across the ship, use **Both Sides**.
 
 ## Both Sides
 
-The other part follows every change and every move. Untick the box and it is deleted. A part that reaches over the middle of the ship can't have one.
+The mirrored counterpart tracks every edit and move automatically. Clear the checkbox to delete the mirror. Parts that already cross the ship's centerline cannot enable **Both Sides**.
 
 ## Linked copies
 
-Linked copies share shape and paint, and each keeps its own place. **Object › Unlink** lets a copy go its own way, and it is also needed before **Join**.
+Linked copies share geometry and paint while keeping independent positions and rotations. Choose **Object › Unlink** to make a copy independent; you also need to unlink before running **Join**.
 
-**Mirror Copy** makes no link. After a change, delete the copy and make it again.
+**Mirror Copy** does not stay linked. After changing the original, delete the mirrored copy and create it again.
 
 ## Array
 
-Choose **Line** or **Radial**. Tick **Linked** if the copies should change together.
+Choose **Line** or **Radial**, and check **Linked** if you want edits to propagate across copies.
 
-**Radial** turns around the ship's long axis. For another center, put the 3D cursor there and set **Pivot** over the view to **3D Cursor** before you open **Array**.
+**Radial** spins copies around the ship's long axis. To orbit around a different center, place the 3D cursor there and switch **Pivot** above the viewport to **3D Cursor** before opening **Array**.
 
 ## Groups
 
-A click takes the whole group. A second click in the same place takes one part of it, and **Esc** leads out again. **Ctrl+Shift+G** takes the group apart.
+Clicking a grouped part selects the whole group. Click the same spot a second time to select just one part inside it, and press **Esc** to step back out. Press **Ctrl+Shift+G** to ungroup.
 
 ## Unexpected changes
 
-- **The other half changed:** the halves differed when you turned **Symmetry** on. Drydock then rebuilds one from the other, and the question it asks says which. To choose the half yourself, cancel and use **Symmetrize** on the tool shelf, before you round any edges.
-- **An edit wasn't mirrored:** **Array**, **Plates** and **Fillet** ignore **Symmetry**. It also turns itself off when you rotate the part to a slant.
-- **Another part changed as well:** the two are linked. Use **Unlink**.
+- **The opposite half changed:** The two halves did not match when you turned **Symmetry** on, so Drydock rebuilt one side from the other (the confirmation prompt says which). To pick which half wins, cancel and run **Symmetrize** on the tool shelf before rounding any edges.
+- **An edit did not mirror:** **Array**, **Plates**, **Fillet**, **Conform to surface**, and **Symmetrize** ignore live **Symmetry**. Tilting a part to an angle also turns **Symmetry** off automatically.
+- **Another part changed too:** The parts are linked. Run **Unlink** to separate them.

@@ -1,41 +1,58 @@
-# Render parity check
+# Render Parity Check
 
-The parity check fails when a face in the app's View shows a different color from the one core's renderer gives it from its paint and texture. Core's color is the reference: it follows the game's designer (`face_colours` in `packages/core-rs/rust/src/render/face_colours.rs`). A mismatch names the design, the part and the face, for example `lib-8 part 2 face 12: texel viewport [...], core [...]`.
+The render parity check fails whenever a face in the app's viewport resolves to a different color than the core renderer computes from its paint and texture. The core renderer (`face_colours` in `packages/core-rs/rust/src/render/face_colours.rs`) is the source of truth matching the game designer. Mismatches name the design, part, and face—for example, `lib-8 part 2 face 12: texel viewport [...], core [...]`.
 
-It has two halves.
+The check is split into two halves.
 
 ## State half
 
-For each face, the View's own state is read in JavaScript and compared with core's: which texture it draws (by kind and id, a broken image's fallback included), the stored UV, the paint, opacity and glow, the texel read the way GL_LINEAR reads level 0, the color before lighting, and the texture's wrap, mipmaps and filter (a library texture's as the game loads that id, a custom image's repeating both ways) and that nothing moves its UVs (offset, repeat or rotation). It needs no GPU, so it runs on the Linux machine too.
+For every face, the test inspects the viewport's live material state in JavaScript and compares it against the core:
 
-Where WebGL started, the smoke also draws the view once and checks that each look material's compiled program is the material as it is now: unchanged since it was built, and sampling a map exactly when the material has one. A map set without `needsUpdate` leaves a program that draws the face untextured, which neither reading of the material's state would see.
+- Resolved texture (kind and ID, including broken-image fallbacks)
+- Stored UV, paint, opacity, and corner glow
+- Level-0 texel sampled with `GL_LINEAR` semantics and resulting pre-lighting color
+- Texture wrapping, mipmaps, and filtering (library textures matching how the game loads each ID; custom images repeating on both axes)
+- Identity UV transform (no unexpected offset, repeat, or rotation)
 
-- Unit tests: `packages/app/test/face-parity.test.ts` (in the fast group), on designs built to cover all 129 library ids, every hull plate, an id past the end, paint at none, half and full, probe UVs outside 0 to 1 both ways and a broken image (`packages/app/test/helpers/parity-designs.ts`).
-- Smoke: the two `parity:` cases in `packages/app/test/smoke/app.smoke.test.ts`, run by every `npm run test:smoke -w @drydock-soh/app`. One opens a design built to cover the library (with an image tagged `gAMA` 1.0 and a broken image); the other opens sample ships from `SOH_SAMPLES` (default `resources/`), skipping any that is missing with a line saying so.
+When WebGL initializes, the smoke test also renders once and verifies that each look material's compiled shader program matches its current configuration—unchanged since compilation and sampling a map if and only if the material has one. Assigning a map without `needsUpdate` leaves a stale program that renders untextured, which state inspection alone would miss.
 
-To run only these: `npm run build -w @drydock-soh/app && npm run test:smoke -w @drydock-soh/app -- -t "parity"`.
+- **Unit tests:** `packages/app/test/face-parity.test.ts` runs in the fast unit suite over synthetic designs covering all 129 library texture IDs, every hull plate, an out-of-range ID, paint at none/half/full, probe UVs outside `[0, 1]` on both axes, and a broken image (`packages/app/test/helpers/parity-designs.ts`).
+- **Smoke tests:** Four `parity:` cases in `packages/app/test/smoke/app.smoke.test.ts` run with every `npm run test:smoke -w @drydock-soh/app`: library coverage (including a `gAMA` 1.0 PNG and a broken image), designer edit lighting (fixed suns and eye ambient), sample ship (`Normandy.SoH` from `SOH_SAMPLES`, default `resources/` — required, failing the test if missing), and **As in Game** room lighting (Bright, Dim, Dark, sunlit, and round surfaces).
 
-Faces left out, with counts printed: faces whose probe UV isn't finite, and faces whose texture the GPU holds at a reduced mip level.
+To run only the parity smoke cases:
 
-So a run can't pass by leaving everything out, each design must compare at least one face, hold no face at a reduced level on Windows, and skip no more faces for their UV than its pinned count (`UV_CEILING` in the smoke: 12 on Normandy, 0 elsewhere). Any part the designer draws and the View doesn't fails the run. Faces drawn from a part's own picture (screens, stations, names, flags, icon parts in the chosen icon set) are compared like any other.
+```bash
+npm run build -w @drydock-soh/app && npm run test:smoke -w @drydock-soh/app -- parity
+```
+
+Because the state half requires no GPU, it runs on Linux as well as Windows.
+
+Faces with non-finite probe UVs or textures held at a reduced mip level on the GPU are excluded and counted in the output. To prevent silent skips from masking regressions, every design must compare at least one face, keep zero faces at reduced mip levels on Windows, and stay at or below its pinned UV-skip ceiling (`UV_CEILING` in the smoke test: `12` on Normandy, `0` everywhere else). Any part drawn by the designer but missing from the viewport fails the test. Faces displaying part-owned pictures (screens, stations, names, flags, and icon parts under the active icon set) are verified like all other faces.
 
 ## GPU half
 
-This half runs only when you ask for it. Set `DRYDOCK_PARITY_GPU=1` to add it to the same `parity:` cases:
+Enable the GPU half explicitly by setting `DRYDOCK_PARITY_GPU=1`:
 
-`DRYDOCK_PARITY_GPU=1 npm run test:smoke -w @drydock-soh/app -- -t "parity"`
+```bash
+DRYDOCK_PARITY_GPU=1 npm run test:smoke -w @drydock-soh/app -- parity
+```
 
-It needs WebGL, so it runs on Windows, not on the Linux machine. The closing pass of a plan and a release check turn it on; everyday smoke runs and per-task runs leave it off.
+It requires WebGL and runs on Windows only. Leave it off for routine smoke checks; turn it on before releases or when modifying viewport shaders, materials, or texture upload logic.
 
-It draws a small fixed set of faces per design (48 at most): the first face of each look (texture, paint none, some or full, glow or not), then faces spread evenly through the rest. The same design gives the same set each run. Each face is drawn alone with a copy of its own material that reads the texture at level 0 at the probe UV, mixes the paint and stops before any lighting, into a small render target framed on the inner circle of its roomiest triangle, and the pixel at that circle's center is compared with core's color (within 4/255). Faces whose texel isn't fully opaque, and see-through faces, are left out (blending would move the color); the state half covers them. A face whose every triangle is truly degenerate (three corners in a line to the GPU's precision) is replaced by another face of the same look in the next round, up to four rounds; with no other face of its look, or in the last round, it is counted as degenerate. A run that compares no face, or reads fewer colors than it sent less the degenerate probes, fails; so does any probe the GPU drew nothing for.
+For each design, the GPU half runs two passes:
+
+1. **Pre-lighting pass:** samples a deterministic subset of up to 48 faces—the first face of each distinct look (texture, paint level none/partial/full, glow on/off), followed by faces spread evenly across the remainder. Each face is rendered alone using a copy of its material that samples level 0 at the probe UV, blends paint, and exits before lighting into a small render target centered on the incircle of its largest triangle. The center pixel must match the core's color within `4/255`.
+2. **Lit pass:** renders up to `GPU_LIT_PROBES` (`300`) faces at a fixed light factor of `GPU_LIGHT` (`0.25`) to verify lighting combined with self-illumination and glow against the core's lit face color.
+
+Non-opaque texels and translucent faces are excluded (blending shifts the pixel value) and remain covered by the state half. Degenerate faces whose triangles are collinear at GPU precision are replaced with another face of the same look across up to four rounds; any remaining degenerate face is counted. The run fails if zero faces are compared, if fewer pixels return than dispatched (minus degenerate probes), or if the GPU draws nothing for any probe.
 
 ## Run time
 
-Measured on the main Windows machine:
+Measured on Windows:
 
-| Design | State half: faces compared, time | GPU half: faces, time |
+| Design | State half (faces, time) | GPU half (faces, time) |
 |---|---|---|
-| Library cover design | 27, under 1 s | 15, 0.2 s |
-| Normandy | 41,117, 1.4 to 1.6 s | 48, 0.8 s |
+| Library coverage design | 27, under 1 s | 15, 0.2 s |
+| Normandy | 41,117, 1.4–1.6 s | 48, 0.8 s |
 
-The two `parity:` cases take less than 14 s of a smoke run, app launches included: the samples open as tabs of one launch, and the page's answers come back as one string (passed as tens of thousands of objects, they took most of the time). That string keeps NaN and the infinities as themselves, since plain JSON would turn them into null and a comparison would read null as 0; any value that isn't a finite number fails the comparison.
+The first two `parity:` smoke cases (library coverage and Normandy) add under 14 seconds including app startup: sample ships open as tabs inside one launch, and renderer answers return as a single serialized string (avoiding tens of thousands of IPC objects). That serialization preserves `NaN` and `±Infinity` explicitly—standard JSON turns them into `null`, which comparisons would misread as `0`—and any non-finite value fails verification.

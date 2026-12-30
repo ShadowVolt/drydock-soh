@@ -1,28 +1,29 @@
 # Panel lines and plates
 
-Panel lines are thin strips on the hull, and plates are raised pieces. Both cost triangles, so add them when the shape is final.
+Panel lines draw thin strips flush against the hull, while plates add raised armor or trim geometry. Both consume triangles, so place them after the hull shape is final.
 
 ## Panel lines
 
-1. On the **Surface** tab, in **Detailing**, click **Panel Lines** on the tool shelf.
-2. Click points on the hull. They catch on corners and edges.
-3. **Enter** ends the line, **Backspace** takes back a point.
+1. On the **Surface** tab under **Detailing**, click **Panel Lines** on the tool shelf.
+2. Pick **Draw**: **Panel lines** to trace thin strips, or **Decal from hull** to outline an area and copy what sits inside it as a decal.
+3. Click points along the hull (points snap to corners and edges).
+4. Press **Enter** to finish, or **Backspace** to undo the last point.
 
-For lines along edges you already have, select the edges in edit mode, open the tool and click **Panel Lines from Edges**.
+To trace lines along existing mesh edges, select those edges in edit mode, open the tool, and click **Panel Lines from Edges**.
 
-**Ink width**, **Opacity** and **Color** are at the right. To change lines later, select them and set the new values there, or open the tool again and drag their points.
+Adjust **Ink width**, **Opacity**, **Color**, and **Mirror** on the right. To revise existing lines later, select them and update those fields, or reopen the tool to drag their control points.
 
 ## Lines and their hull
 
-The lines belong to the hull and follow it when you move or reshape it. A click takes both. A double click on a line takes the lines alone.
+Panel lines stay parented to the hull and move or reshape with it. Clicking once selects both together; double-clicking a line selects only the lines.
 
-Under **Object › Panel Lines**, **Detach from Hull** makes them independent. **Attach to Hull** does the opposite, also for a Mesh or Decal part of your own that lies on a hull.
+Under **Object › Panel Lines**, **Detach from Hull** turns them into an independent object. **Attach to Hull** binds lines—or any custom Mesh or Decal part resting on the hull—back onto it.
 
 ## Plates
 
-1. On the **Model** tab, select the hull and click **Plates** on the tool shelf.
-2. Click the hull where the plate goes. Click again for more.
-3. Choose the **Kind**: a **Plate** has sloping sides, a **Block** upright ones. Set **Width**, **Height** and **Lift**.
+1. On the **Model** tab in object mode, select the hull and click **Plates** on the tool shelf.
+2. Click the hull where each plate belongs (keep clicking to place more).
+3. Choose a **Plate shape** (**Rounded box** or **Ellipse**, with **Corner radius** for **Rounded box**) and a **Kind**: **Plate** creates sloped sides (tuned with **Wall angle**), while **Block** creates vertical sides (tuned with **Chamfer**). Set **Width**, **Height**, **Lift**, and **Sink**.
 4. Click **Apply**.
 
-The plates become a new Hull part, so you can color them by themselves.
+Plates are created as a new Hull part so you can color and texture them independently.

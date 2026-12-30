@@ -1,233 +1,229 @@
-# Core library and soh command line
+# Core Library and `soh` Command Line
 
-The core library reads, writes, edits and checks designs. The desktop app, the Claude tools and the `soh` command line are all built on it. Its supported interface is the curated API, which our code imports as `@drydock-soh/core/api`. The library is written in Rust, and the API is TypeScript over it (`packages/core-rs/src/api`). [Core](core.md) tells how the parts work together, and how to build it.
+The core library parses, saves, edits, and checks spacecraft designs. The desktop app, MCP tools, and `soh` CLI all build on its curated TypeScript API (`@drydock-soh/core/api`), which wraps the Rust/WebAssembly engine in `packages/core-rs/src/api`. See [Core](core.md) for architecture and build instructions.
 
-In a page of a browser, wait for `ready()` (from `@drydock-soh/core-rs`) before you call the API. In Node and in a worker, the first call loads the core. A design that the API gives is an object that stands for a design in the core. Its fields are read when you ask for them. Never change them: use an edit.
+In a browser renderer, await `ready()` from `@drydock-soh/core-rs` before calling the API. In Node.js and workers, the first API call loads the core automatically. Designs returned by the API are read-only handles backed by WASM memory—never mutate their fields directly; apply edits instead.
 
 ## `.SoH` files
 
-Drydock's file-format code reads and saves every spacecraft and building blueprint in the archive without changing a byte. The archive is the set of designs shipped with the game's released source (v.7b2). The same holds for files saved by the current OpenShores game client.
+Drydock reads and re-saves every spacecraft and building blueprint from the released Shores of Hazeron source archive (v.7b2) byte-for-byte, as well as files saved by the current OpenShores client.
 
-For now, every part of Drydock built on the file-format code works on spacecraft only. That means the library's supported interface and the `soh` command-line tool (see [soh command line](#soh-command-line)), except for the `soh roundtrip` command. Buildings aren't supported yet: Drydock refuses a building design with a message saying so.
+Currently, all higher-level features—the curated API and every `soh` command except `soh roundtrip`—support **spacecraft only**. Opening a building blueprint returns a clear refusal message.
 
 ## Editing
 
-You can add, move, scale and replace parts, change part settings and design properties, and undo every edit.
+You can add, move, scale, and replace parts, edit part settings and design properties, and undo every change.
 
-Drydock reads and sets a design's name, description, structure and streamlining the same way the designer's Properties dialog does. In the library, use `designProperties` and `setDesignProperties`; `soh info` shows them. Drydock trims the name, and the name has to be one the game accepts: at most 30 characters, single spaces only, and none of `/ \ : ! | % < > &`.
+Design names, descriptions, structure, and streamlining are read and written exactly like the game designer's Properties dialog using `designProperties` and `setDesignProperties` (or inspected with `soh info`). Drydock trims names and enforces the game's validation rules: at most 30 characters, single spaces only, and none of `/ \ : ! | % < > &`.
 
 ## Game checks
 
-This part of the library ports the game designer's Finalize report. It finds the same problems at the same severities and calculates the same values (mass, acceleration, power, hull volume). The values were checked against the game's report for one design (Rocket, from the archive), and the warnings for three: Scout and Atlantis from the archive, and Lancer, a player's design.
+The library ports the game designer's Finalize report, matching its problems, severities, and computed metrics (mass, acceleration, power, hull volume). Metrics were verified against the game's report on Rocket (archive), and warnings were matched against Scout and Atlantis (archive) plus Lancer (community design).
 
 ## Collision and crew-pathing checks
 
-The game doesn't run these checks. They catch the usual causes of "I popped out into the hull" and "my crew won't go there":
+Beyond what the game checks, Drydock catches common causes of clipping into hulls and stalled crew:
 
-- Room voids run through walls, leave gaps between them, or have holes.
-- Walk paths don't join into one network, or run through solid parts.
-- The crew can't reach a station, berth or post. A station counts as reached when a berth of the right kind puts its crew member close enough to sit down, or in a clear straight line to it, as the game decides. Then the station needs no walk path.
-- A ladder has its top end first, so the crew climb it upside down (`ladder-points-down`, a warning). The game's climber goes from end 1 to end 2, so end 1 has to be the bottom.
-- The game silently drops a lift stop.
-- A door's paths aren't tied to its Open state.
+- Room voids extending through walls, leaving gaps, or containing holes.
+- Disconnected walk-path networks or paths intersecting solid parts.
+- Unreachable stations, berths, or posts. A station counts as reached when a compatible berth places a crew member within sitting range or clear line of sight (matching game rules), in which case no walk path is needed.
+- Ladders pointing downward (`ladder-points-down`, warning). Crew climb from end 1 to end 2, so end 1 must be the bottom.
+- Lift stops silently dropped by the game.
+- Door walk paths not linked to the door's Open state.
 
-Walk-throughs of test ships in the game's designer confirmed the collision predictions.
+Collision predictions were verified by walking test ships inside the game's designer.
 
-One room check is about light rather than walking. It finds Mesh parts in a room's group when the room has no Room part. The room's lights never reach those parts, so they stay in outside light whatever the light switch is set to.
+One room check addresses lighting rather than pathfinding: it flags Mesh parts grouped under a room that has no Room part, because room lights never affect those parts and leave them lit as exterior geometry regardless of the light switch.
 
 ## Play checks
 
-Finalize can pass a design even when it doesn't work properly in flight. Every one of these problems came up while flying the Marram Light, one of Drydock's test ships. For each, the checks add a note with the fix, and the note is a warning when the problem can leave you stuck:
+A ship can pass Finalize and still misbehave in flight. Drydock adds diagnostics (notes with suggested fixes, promoted to warnings when players can get stuck) for issues encountered while flying the Marram Light test ship:
 
-- No player can reach the hold. The cargo window only opens from a room set as a hold, so with no hold room you can't open it at all.
-- A transporter has no module, no pads or no range. The game then says the ship isn't equipped with a transporter. Or the transporter works but reaches nowhere, because the ship's sensors set its maximum range.
-- The power plant or capacitor can't keep the warp drive running, so the ship drops out of warp.
-- You can't board through a ground hull door, or can't open it from outside. With no crew aboard to run the transporter, that door is the only way in, so you're locked out of your own ship.
-- There's no Mission Status display, console or Command Station, so only the pilot sees the ship's time to arrival, on the helm HUD. A console's lower screen shows that time, and from a command seat the sidebar opens the helm display, which shows it too.
-- A boarding ramp moves walkers to the top in one step, or leaves them standing on air past its end.
-- Stepping off the side of a boarding ramp or stair leaves you standing on air (a warning). You're outside the ramp's room void, but the game still counts you as aboard, so it finds no floor below you and moving up or down from there can be blocked. To get out, step back onto the ramp, or walk outward until the game lets go and you fall.
-- A shut-door void lets people walk straight through a closed door.
-- The head of a doorway is too low (`doorway-low`, a note). The game does not draw what is very near to the eyes of a person. When a person walks below a low head, the view goes through it. The note is for the default human of the game, and gives the height that is necessary, approximately 75 in. It does not look at doorways that have no door.
-- A turret's gunner view is turned over against its base (`turret-view-turned`, a note). The game's Symmetrical Copy leaves a mirrored turret in this condition (`OpenShoresMain@063e763 src/lib/data/designs/audesign.cpp:1399-1431`). The repair turns the gun axis over and swaps the base limits, as Drydock's own mirror does. A turret with no Gun shape, as a decor figure often is, gets no note. This comes from the source and is not tried in the game yet.
+- No player-reachable hold (the cargo window only opens from a room designated as a hold).
+- Transporter missing a module, pads, or range—the game reports the ship lacks a transporter, or sensors limit its range to zero.
+- Power plant or capacitor unable to sustain the warp drive, dropping the ship out of warp.
+- Ground hull door that cannot be boarded or opened from outside (leaving you locked out with no crew aboard to operate the transporter).
+- No Mission Status display, console, or Command Station—leaving only the pilot able to view time to arrival on the helm HUD (consoles show it on their lower screen, and command seats open the helm display via the sidebar).
+- Boarding ramp teleporting walkers straight to the top or stranding them in midair past the end.
+- Stepping off the side of a boarding ramp or stair into midair (warning). Outside the ramp's void, the game still treats you as aboard with no floor below, potentially blocking vertical movement until you step back on or walk out far enough to fall.
+- Shut-door void allowing walkers to pass straight through a closed door.
+- Low doorway header (`doorway-low`, note). The game clips geometry very close to the camera, letting you see through low door heads. Checked against the default human height (~75 in required); openings without doors are skipped.
+- Inverted turret gunner view (`turret-view-turned`, note). The game's Symmetrical Copy leaves mirrored turrets flipped (`OpenShoresMain@063e763 src/lib/data/designs/audesign.cpp:1399-1431`). Repair flips the gun axis and swaps base limits to match Drydock's mirror. Turrets without a Gun shape (often decorative figures) are ignored. Derived from source; not yet tested in game.
 
 ## Textures
 
-Drydock handles palette slots and images, plus wrap mapping to keep plating continuous over curved hulls. A palette planner keeps a design within the game's palette and memory limits. Drydock also makes strake plating, wall panels, markings, windows and windscreens, and LCARS-style screens. The lettering on the screens uses two fonts bundled in `packages/core-rs/assets`, under the SIL Open Font License.
+Drydock manages palette slots, custom images, and wrap mapping for continuous plating across curved hulls. Its palette planner keeps designs within palette and memory limits, and built-in generators produce strake plating, wall panels, markings, windows, windscreens, and LCARS-style screens. Screen text uses two SIL Open Font License fonts bundled in `packages/core-rs/assets`.
 
-Drydock keeps trim strips, texts and displays as settings, not as pixels, and draws them with the sheet. It also keeps a record of each mark and each network of panel lines, and makes them again from this record when you change them. These records are in the companion data in the `.SoH` file. The game does not read them. It gets only the sheets and the parts.
+Trim strips, text, and displays are stored parametrically alongside each sheet rather than baked solely into pixels, and markings and panel-line networks keep generator records so they can be regenerated after edits. These records live in Drydock's companion block inside the `.SoH` file; the game ignores them and reads only the sheets and parts.
 
 ### Prop sheets
 
-A prop brings its sheet with it: the strips, the layers, the screen styles, the colors that have a name, and the fonts. In the ship, you can change this sheet as you change your own. All the props of a library that use the sheet share it, thus they share one palette slot.
+A prop carries its texture sheet—strips, layers, screen styles, named colors, and fonts. Placed props share one palette slot per library sheet, and you can edit that sheet inside the ship like any other texture.
 
-When the sheet changes in the library, Update Props does one of these:
+When the library sheet changes, **Update Props** behaves as follows:
 
-| Sheet in the ship | Result of Update Props |
+| Ship sheet state | Update Props behavior |
 |---|---|
-| Unchanged | Drydock replaces it, in the same slot. The faces of the props get their new places on it. The other faces that you put on the sheet stay on their strips. |
-| Changed | Drydock keeps your sheet. The sheet of the library comes in as a second texture, on a different slot. A note gives the two names. |
-| Changed, with no free slot | The prop stays as it is, and a note tells you. |
+| Unchanged | Replaces the sheet in the same slot and updates prop face coordinates. Other faces assigned to the sheet stay on their strips. |
+| Changed | Keeps your customized sheet and imports the updated library sheet into a second slot, adding a note naming both sheets. |
+| Changed, no free slot | Leaves the prop unchanged and reports a note. |
 
-Drydock reads the layers and the fonts of a library only from the `textures` folder next to the library, and never writes in that folder when you place or update a prop.
+Drydock only reads library layers and fonts from the `textures` folder next to the library and never writes to it when placing or updating props.
 
-A sheet with a picture of the game's own library carries this fact with it, and the ship then has the notice of the license of that picture.
+Sheets containing a library image from the game retain that provenance flag so ships using them carry the appropriate license notice.
 
 ## Renders
 
-Previews come from a port of the game's renderer, with materials, lights, engine glow, screens and cutaways. They approximate the game client, so you still need to look at the design in the game. Drydock draws each library texture (ids 0 to 128) from a copy of the official repository's image, bundled in `packages/core-rs/assets/textures`. It draws the game's pictures (consoles, access panels, status screens, the world map) from `packages/core-rs/assets/pictures`. These files are licensed for use in Shores of Hazeron ships, and each folder keeps the official license alongside them.
+Previews use a port of the game's renderer with materials, lighting, engine glow, screens, and cutaways. Because previews approximate the client, still inspect finished ships in game.
+
+Library textures (IDs 0–128) are loaded from unmodified copies of the official repository images in `packages/core-rs/assets/textures`. Game pictures (consoles, access panels, status screens, world map) live in `packages/core-rs/assets/pictures`. Both folders ship with the official license permitting use in Shores of Hazeron designs.
 
 ## Boarding ramps
 
-`addBoardingRamp` builds a ramp people can walk up from the ground, both when the ship is landed and in space. On some sides of a ramp, stepping off the side, or walking up to it from the ground, would leave you standing on air. The builder leaves those sides open, so you step off and fall, just as at the end of the ramp.
+`addBoardingRamp` builds ramps you can walk up from the ground both landed and in space. Where stepping off a side or approaching from the ground would leave walkers floating, the builder leaves that edge open so walkers step off and fall naturally, just like at the ramp's end.
 
-Drydock builds every ramp the same way and checks it with the same tests. When the builder can't make a clean ramp (when it runs out past the hull, for example), it tells you so and where the problem is.
+Every ramp uses the same builder and validation checks. If a ramp cannot be generated cleanly (for example, extending past the hull), Drydock reports the problem and its location.
 
-The crew path ends 0.05 ft past the join plane (where the ramp meets the ground), just outside the hull. That puts the end the game sends crew to at the ramp's mouth rather than out on the ground. This hasn't been tested in the game yet, and until it is, crew ordered aboard from the ground may not be able to use the ramp.
+The crew path ends 0.05 ft past the ground join plane so crew target the ramp mouth rather than standing out on the terrain. This has not yet been tested in game, so crew ordered aboard from the ground may be unable to use the ramp until verified.
 
 ## Hull tools
 
-The library has eighteen tools for shaping the hull itself, each one an undoable edit. Scripts and Claude can use them: `add_section_loft`, `slice_part`, `cut_part`, `add_plates`, `loop_cut`, `push_pull`, `inset`, `subdivide_parts`, `bevel_edges`, `fillet_parts`, `symmetrize_part`, `edit_with_symmetry`, `array_part`, `bridge_openings`, `deform_part`, `decimate_parts`, `shell_part` and `knife_cut`.
+Undoable hull-shaping, loft, canopy, primitive, shape-editing, cut, and topology tools are available to scripts and Claude, including:
 
-Live symmetry is the `edit_with_symmetry` wrapper. It runs a list of edits, then rebuilds the far half of each linked part from the half it kept. A small deform can push corners off the plane (up to 5 cm, a twist of a degree or two). The wrapper snaps them back onto it, the way Blender's Mirror modifier holds them with Clipping, and the edit's notes say how many corners moved and how far.
+- **Lofts & hull wrapping:** `add_section_loft`, `add_loft_by_corners`, `edit_loft`, `convert_to_loft`, `remake_from_sections`, `replace_loft`, `set_follows_loft`, `wrap_rooms_in_hull`.
+- **Cuts, booleans & plates:** `slice_part`, `cut_part`, `unite_parts`, `list_cuts`, `change_or_remove_cut`, `add_plates`, `loop_cut`, `knife_cut`.
+- **Shaping & surface:** `push_pull`, `inset`, `subdivide_parts`, `bevel_edges`, `fillet_parts`, `bridge_openings`, `deform_part`, `decimate_parts`, `shell_part`, `conform_to_surface`, `split_faces_lengthwise`, `extrude_edges`.
+- **Primitives, curves & canopy windows:** `add_shape`, `set_primitive`, `set_line_default`, `set_shape_points`, `set_shape_lines`, `set_shape_areas`, `make_canopy_window`, `set_canopy_window`.
+- **Symmetry & arrays:** `symmetrize_part`, `edit_with_symmetry`, `keep_symmetric`, `keep_on_both_sides`, `array_part`.
+- **Topology & part editing:** `move_elements`, `slide_elements`, `merge_points`, `merge_by_distance`, `dissolve`, `delete_elements`, `join_parts`, `separate_parts`, `join_faces`, `join_flat_faces`, `shade_faces`, `shade_parts_smooth`, `shade_parts_flat`, `mark_edges`, `change_part_type`, `extract_face_to_part`.
 
-Every tool refuses to make faulty geometry. Sometimes a refusal suggests a working value (a radius, a width), and the tool builds the edit with that value before suggesting it. Every edit is plain data and replays to the same bytes, so you can keep a list of edits as a recipe, and `run_script` can run the whole list at once.
+`edit_with_symmetry` provides live symmetry: it executes a batch of edits and mirrors the kept half onto the opposite side of every linked part. Small deformations can shift seam vertices slightly off the mirror plane (up to 5 cm or a couple degrees of twist); the wrapper snaps them back to the plane like Blender's Mirror modifier with Clipping, noting how many vertices moved and by how far.
+
+Every hull tool refuses to generate invalid geometry. When a refusal suggests a working parameter (such as a radius or width), Drydock validates that value first by building the edit internally. All edits are plain serializable data that replay deterministically, so you can store edit recipes and execute them via `run_script`.
 
 ## Building from code (library only)
 
-The library can build:
+The library provides builders for:
 
-- Shapes (boxes, wedges, cylinders, extrusions and more).
-- Rooms with their voids.
-- Doors between rooms.
-- Landing gear.
-- Stations and berths.
-- Generated walk paths.
+- Shapes (boxes, wedges, cylinders, extrusions, and more)
+- Rooms and their voids
+- Doors between rooms
+- Landing gear
+- Stations and berths
+- Generated walk paths
 
-The app and the Claude tools make most of these with newer functions:
+Newer tracked builders supersede most of the legacy helpers:
 
-- `makeRoom` makes the same parts as `addRoom`, and also keeps a record of the room. `reshapeRoom` and `removeRoom` then change or remove it.
-- `setSolid` makes objects stop people, with a box or with a few flat pieces that follow their shape.
-- `placeProps` places furniture from a prop library, and the copies stay linked to it.
-- `makeGear` makes landing gear that folds, from Mesh and Hull parts.
+- `makeRoom` creates the same geometry as `addRoom` while recording room metadata so `reshapeRoom` and `removeRoom` can edit or delete it cleanly.
+- `setSolid` adds blocking collision using a box or thin flat pieces matching the object's shape.
+- `placeProps` inserts furniture from a prop library while staying linked to it.
+- `makeGear` constructs folding landing gear from Mesh and Hull parts.
 
-The functions in the first list keep no record of what they make.
+Legacy builders in the first list leave no metadata record.
 
-A room can start Bright, Dim or Dark, and you can keep it out of the sunlight. A room furnished with kit pieces can have no walls of its own (`walls: 'none'`). It gets its void and a small hidden Room part, which lights the kit pieces. Kit pieces don't block sight, so a room with no walls doesn't block sight into the next room.
+Rooms can start Bright, Dim, or Dark and can be shielded from sunlight. Kit-furnished rooms can use `walls: 'none'`, generating a void plus a small hidden Room part to light the kit pieces (note that kit pieces do not block sightlines).
 
-`addBarrierBox` adds an invisible box nobody can walk through. Use it for furniture, railings and the sides of stairs, since kit pieces don't block walking either. Make it run from the floor to head height, because people walk over a low box.
+Use `addBarrierBox` to place invisible collision boxes for furniture, railings, and stair sides, since kit pieces do not block walking either. Extend each barrier from floor to head height—people can walk over low boxes.
 
-The library can also repair the problems the checks find, and `fitReport` shows how the rooms fit the hull.
+The library also includes automatic repairs for check findings and `fitReport` to evaluate how rooms sit inside the hull.
 
-Keep every room and kit piece inside the box the Hull parts occupy. When you're not aboard, the game only draws a ship's rooms while you're within that box's diagonal plus 250 m of the ship's origin. When the ship is behind you and more than one diagonal away, the game draws none of it. The Claude tools (see [Claude tools](claude-tools.md)) offer these edits, the checks and `fitReport`.
+Keep all rooms and kit pieces inside the Hull parts' bounding box. When outside a ship, the game renders its interior rooms only while you are within that box's diagonal plus 250 m of the ship's origin—and draws none of them if the ship is behind you beyond one diagonal. See [Claude tools](claude-tools.md) for the MCP wrappers around these edits, checks, and `fitReport`.
 
-The library built three gate ships, test ships for comparing Drydock's output with the real game:
+Three gate ships verify Drydock output against the game:
 
-- Gate13 is a small shuttle, built from an empty design. It passes Finalize in Drydock's checks, but nobody has walked it in the game yet.
-- Gate14 is a detailed, textured version built the same way. It has a lofted hull, nacelles, generated plating, markings, lit windows and LCARS-style screens, all placed by the palette planner. It also passes Finalize in Drydock's checks, but it failed its checks in the game.
-- The Marram Light (`packages/tools/src/cli/newgate/`) is the gate ship people have walked and flown in the game: a textured shuttle with stations, a transporter, warp, a boarding ramp and screens. One command builds it.
-  - With `--version 13`, the design is named "Marram Light (V13)".
-  - Drydock saves it as a Starship when it has its FTL drive, and as a Spaceship without one, because the game fails a Starship with no FTL drive.
-  - `looks.ts` and `finish-looks.ts` accept the version as `--version 13`, `--version=V13` or `--version v13`. They refuse a `--version` with no value, or with another flag where the value should be, and print a message.
+- **Gate13** — small shuttle built from scratch. Passes Finalize in Drydock; not yet walked in game.
+- **Gate14** — detailed, textured shuttle with a lofted hull, nacelles, generated plating, markings, lit windows, and LCARS-style screens laid out by the palette planner. Passes Finalize in Drydock, but failed checks in game.
+- **Marram Light** (`packages/tools/src/cli/newgate/`) — textured shuttle with stations, transporter, warp, boarding ramp, and screens that has been walked and flown in game. Built with a single command:
+  - `--version 13` names it `Marram Light (V13)`.
+  - Saved as a Starship when equipped with an FTL drive, or a Spaceship otherwise (since the game rejects a Starship without FTL).
+  - `looks.ts` and `finish-looks.ts` accept `--version 13`, `--version=V13`, or `--version v13`, and reject missing values or another flag placed where the value belongs.
 
-Without an empire, a render shows a neutral placeholder name and flag, with themed faces in the game designer's colors.
+Without an empire, renders display a neutral placeholder name and flag styled in the game designer's colors.
 
 ## Functions for the app
 
-These parts of the library serve the desktop app and the Claude tools, and all of them are in the curated API (`@drydock-soh/core/api`). Each one that takes a design refuses a building.
+All app- and tool-facing functions live in `@drydock-soh/core/api`, and every function taking a design rejects buildings.
 
-- **All checks in one call.** `allChecks(design, { shapeNotes })` runs the game's checks, the collision and pathing checks, and the notes about badly placed operators together, with the notes after the problems. The `check` tool and the app's problem list both use it, so they agree.
-- **Route failures.** `explainRoute(design, from, to, state)` follows the crew route the way the game does. It returns the route's legs, each with its length and climb. A leg is a straight line, a walk path, a ladder, a lift, or the route around the hull. When the route fails, `explainRoute` says why:
-  - No walk path end is in clear line of the start or the target.
-  - No path leads out through the hull.
-  - The walk-path network is in separate pieces. The result then also gives the nearest gap, the paths turned off by a door's or the landing gear's state, and every lift stop the game drops.
+- **Unified checks.** `allChecks(design, { shapeNotes })` combines game checks, collision/pathing checks, and operator-placement notes (appended after problems) so the `check` tool and the app's Launch tab always agree.
+- **Route diagnostics.** `explainRoute(design, from, to, state)` traces crew routing using game rules and returns legs with lengths and climbs (straight line, walk path, ladder, lift, or hull exterior). On failure, it identifies the cause: no walk-path end with clear line of sight to start or target, no exit path through the hull, or a disconnected network (reporting the nearest gap, paths disabled by door/gear state, and dropped lift stops). Successful routes match `route`. Helpers `pathNetwork`, `isInsideShip`, `partStateIn`, `pathEnds`, `partFamily`, `canTransform`, `faceAttributes`, and `facePaint` keep selection and viewport rendering consistent.
+- **Crew positions.** `crewSpots` returns world position and facing matching the game for station operators, console users, turret gunners, berth sleepers, post occupants, and medic patients (`facesOf` reads the same spots). `setOperatorPlace` moves or rotates a station operator as one undo step; console crew sit at the console face, so move the console instead.
+- **Turret pieces.** Turrets are a single part in the game, but `moveTurretPiece(id, piece, matrix)` transforms one piece at a time as an undo step without disturbing the others:
+  - `'base'` — Base shape, base axis, base pivot, and base limits.
+  - `'gun'` — Gun shape, firing/reloading frames, gun axis, gun pivot (moves with the gun), gun limits, muzzle, and sight.
+  - `'screen'` — gunner screen.
+  - `'gunner'` — gunner position and look target.
 
-  For every route that doesn't fail, the result matches `route`. `pathNetwork`, `isInsideShip`, `partStateIn`, `pathEnds`, `partFamily`, `canTransform`, `faceAttributes` and `facePaint` give the app the data it needs to draw and select the same things.
-- **Crew positions.** `crewSpots` gives the position and facing of each of these, as the game places them: a station's operator, a console's user, a turret's gunner, a berth's sleeper, a post's occupant, and the patient at a medic station. `facesOf` reads from the same spots. `setOperatorPlace` moves or turns a station's operator as one undo step. A console's crew sit at its face, so to move them, move the console.
-- **Turret pieces.** In the game, a turret is one part. `moveTurretPiece(id, piece, matrix)` moves, turns, scales or mirrors one piece of a turret as one undo step, and does not change the other pieces:
-  - `'base'`: the Base shape, the base axis, the base pivot and the base limits.
-  - `'gun'`: the Gun shape and its firing and reloading frames, the gun axis, the gun pivot, the gun limits, the muzzle and the sight. The gun pivot is the gun's hinge, so it moves with the gun.
-  - `'screen'`: the gunner screen.
-  - `'gunner'`: the gunner's place and the point the gunner looks at.
+  Fields move with the piece the game rotates during aiming and firing; single-piece mirroring matches full-turret mirroring; overlays, UV pins, seams, and face marks move along. `turretPiecePivots` returns the pivot of each piece (base pivot, gun pivot, gunner screen box center, and gunner position).
 
-  The fields go with the piece that the game turns them with when it aims and fires the turret. A mirror of one piece uses the same rule as a mirror of the whole turret. Overlays, UV pins, seams and face marks on the moved piece go with it. `turretPiecePivots` gives the point that each piece turns about: the base pivot, the gun pivot, the center of the gunner screen's box, and the gunner's place.
+  Moving only the gunner screen or gunner position can rotate the gunner: the game levels the gunner frame to room gravity and aims it toward the screen box center unless a stored facing point overrides it (`OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:21328-21349`). Moving the gunner position moves any stored facing point along with it. Moving the screen or gunner position also moves turret-set parts closest to that side (`turretSetSides` returns both lists); moving base or gun moves no other parts. Unlike the game designer (which only transforms entire turrets via `transformParts`), `move_turret_piece` exposes this per-piece edit.
+- **Part modules.** `partModule(design, id)` returns the active module, valid options, and—for shield/sensor stations—whether that station is the active one (`null` if unconfigurable or a legacy turret). `setPartModule(id, cid)` swaps only the module as one undo step. The ship uses the lowest-ID shield station and lowest-ID sensor station (`OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:6110-6134`). Reports include the game's CREW section (`OpenShoresMain@063e763 src/lib/data/designs/auscreport.cpp:2939-2959`).
+- **Crew roles.** `crewRoles(design, { quality, problems })` backs the Crew section: autopilot status, officer readiness, per-station/console/turret rows, crewed bays, transporter requirements, berths, life support, and doors. Pass precomputed problems or let it run checks; `CREW_JOBS` defines row order.
+- **Working parts in props.** Props may contain stations, consoles, fittings, and turrets (see [Furniture](guide/furniture.md)). `PROP_PART_TYPES` lists allowed types with their roles and groups, while a companion table lists every disallowed type and why (enforced by tests whenever new part types are added). Internal ties are remapped per placed copy so panels reference their own copy's station. Placement notes report what each new working part needs.
 
-  A move of the gunner screen alone, or of the gunner's place alone, can turn the gunner. The game levels the gunner's frame with the room's gravity and points it from the gunner's place to the center of the gunner screen's box. Only a stored facing point turns the gunner away from that direction (`OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:21328-21349`). Thus, when the turret has no facing point, the gunner always faces the screen. A move of the gunner's place takes a stored facing point with it. A move of the gunner screen also moves the parts of the turret's set that are nearer to the screen. A move of the gunner's place also moves the parts of the set that are nearer to the gunner. `turretSetSides` gives the two lists. A move of the base or the gun moves no other part. This rule is Drydock's own: the game's designer moves a turret only as one part, and `transformParts` still does that. The tool is `move_turret_piece`.
-- **Modules on parts.** `partModule(design, id)` gives the module of a station, console or turret, the modules that fit it, and, for shields and sensors, whether this station is the one that counts. It is null for a part with no module to choose, and for a turret that an older version of the game saved. `setPartModule(id, cid)` swaps the module as one undo step and changes only that setting. The ship uses the shield module and the sensor module of one station each. Drydock takes the station with the lowest part id, and the report uses the same station (`OpenShoresMain@063e763 src/lib/data/designs/auscparts.cpp:6110-6134`). The report has a CREW section, as the game prints it (`OpenShoresMain@063e763 src/lib/data/designs/auscreport.cpp:2939-2959`).
-- **Crew roles.** `crewRoles(design, { quality, problems })` gives what the app's Crew section shows: whether the ship flies itself, whether an officer is ready, a row for each station, console and turret, the bays crewed, the transporter and its needs, the berths, the life support and the doors. Give it the problems that you have already, or it runs the checks. `CREW_JOBS` gives the order of the rows.
-- **Working parts in props.** A prop can hold stations, consoles, their fittings and turrets, as [the app guide](guide/furniture.md) lists. `PROP_PART_TYPES` gives each part type that a prop can hold, with its role and its group. A second table gives every other part type with the reason that a prop cannot hold it. A test fails when a new part type is in neither table. Ties inside a prop are numbered again in each copy, so a panel in one copy names the station of that copy. After a placement, notes tell what each new working part needs.
+  Placed copies inherit library modules, crew spots, and turret poses until customized; edits become overrides (`propOverrides` reports `module`, `spots`, and `shape`). Update preserves overrides and Revert restores library defaults.
+- **Placed prop rooms.** `placedRooms(design, lib, prop, matrix, companion?)` determines a prop's room group—and both side rooms for door props. Non-door props use the room containing their center; door props use the room containing the center on the front side and the stored front direction. Missing rooms appear in `unfound`. The app panel, linked paste, and `place_prop` share this helper.
+- **Door record matching.** Two door records count as equal when they share identical keys and every numeric field agrees within `1e-6`, avoiding false diffs from rounding. Prop standing, Update, and Revert use this rule. Like Update, Revert preserves paths whose waypoint layout differs from the library and reports a note.
+- **New shape type.** `newPartTypeOf(companion)` and `setNewPartType('Hull' | 'Mesh')` persist the **As Mesh (detail)** checkbox in companion data; unknown values are preserved untouched.
+- **Station sets.** `stationSets` groups a station, console, or turret with its terminal fittings (screen plate, chair, furniture). Parts join the nearest set when their bounding-box center is within 3.5 ft of the screen or crew spot and no box dimension exceeds 3 m; parts in the station's room join regardless of group name. Passing the full set to `transformParts` moves the terminal as one undo step. Turret sets (`kind: 'turret'`) anchor to the gunner screen center and gunner position; turrets never join station sets, so stale companion entries attempting to add one are flagged.
+- **Assemblies and groups.** `belongings(design, companion)` maps panel lines to their hull and fittings to their station/console/turret set; `linesOn(design, companion, parts)` returns panel-line faces on given hulls; `volumeParts(design)` lists boxes added by Finalize for hull volume. `groupParts`, `setGroup`, and `ungroup` manage named groups in companion data without altering the game's group field.
+- **Untracked interior edits.** For rooms created without a Drydock record (`makeRoom` rooms use `reshapeRoom` and `removeRoom`), `editRoom` and `deleteRoom` modify or remove a room and its voids as one undo step, reporting sibling voids plus any doors or paths left behind.
 
-  A placed copy keeps the library's module, crew spots and turret pose until you change them on the copy. Then each is an override: `propOverrides` names `module` and `spots`, and a changed turret pose is a `shape` override. Update keeps an override and Revert gives the library's value back.
-- **Rooms of a placed prop.** `placedRooms(design, lib, prop, matrix, companion?)` gives the room group for the prop, and for a door prop the room on each side. For a prop with no door, the room is the one that holds the middle of the prop. In a doorway, that is the room on the side of the door where the middle is, and on the door itself the door's stored front. A side with no room is in `unfound`. The app panel, a linked paste and `place_prop` all use it, so they agree.
-- **Door records in props.** Two door records match when they have the same keys and each number is within 1e-6 of the other. Thus a value that is a little different across a rounding edge is not a change. The prop's standing, Update and Revert use this same test. Revert, as Update does, keeps a path whose marks are laid out in another way than the library's path, and says so.
-- **Type of new shapes.** `newPartTypeOf(companion)` and `setNewPartType('Hull' | 'Mesh')` read and set the Hull or Mesh choice that the app's **As Mesh (detail)** tick keeps in the companion. A value that Drydock does not know is kept as read and is not used.
-- **Station sets.** `stationSets` finds the parts making up one terminal with each station or console: its screen plate, chair and furniture. A part joins the nearest station's set when the center of its box is within 3.5 ft of the station's screen or crew spot, and no side of its box is over 3 m. A part in the station's room joins the set whatever its group is called. Running `transformParts` on a set's members moves the whole terminal as one undo step. A turret is the center of a set too (`kind: 'turret'`), from two points: the center of its gunner screen's box and its gunner's place. A turret never joins the set of a station, and a companion entry that adds one to a station's set is stale.
-- **Things and groups.** `belongings(design, companion)` gives what belongs to which part: the panel lines of a hull, and the set of a station, console or turret. `linesOn(design, companion, parts)` gives the faces of panel lines that lie on these hulls. `volumeParts(design)` gives the boxes that Finalize added for hull volume. The edits `groupParts`, `setGroup` and `ungroup` keep named groups in the companion. They do not change the group field that the game reads.
-- **More interior edits.** These are for rooms with no record. For a room from `makeRoom`, use `reshapeRoom` and `removeRoom`. `editRoom` reshapes a room together with its room voids, and `deleteRoom` removes a room together with its room voids, each as one undo step. In their notes, each names the other voids in the room's group, and the doors and paths left at a deleted void.
+  `addLift` builds a lift with car, void, and stops; `setLiftStops` replaces stops. New lifts use Artificial gravity to match community designs. Lifts are capped at 31 stops—the game allows creating more, but stores the count in 5 bits, corrupting higher counts on reload.
+- **Companion block.** Drydock appends metadata the game cannot store—rooms, station-set edits, saved route probes—in a trailing block inside `.SoH` files after the game's data, leaving the file unchanged to the game client. See `packages/core-rs/rust/src/companion/block.rs` for the layout, `inside.rs` for serialization, and `packages/tools/src/companion-inside.ts` (`splitSoh`, `withCompanion`) for splitting/merging. `loadDesign` handles files with or without a block; `readCompanion` and `writeCompanion` access text alone (joined-face metadata lives in open-design meshes, so only `inside.takeIn` and saves via `inside.beside` persist it; see `companion/faces.rs` for how faces are re-matched after external edits). `companionPathOf` returns the legacy `<design name>.drydock.json` path, still read and folded into the design on the next save.
 
-  `addLift` builds a lift with its car, room void and stops, and `setLiftStops` replaces the stops. A new lift has Artificial gravity, like the community's lifts. A lift can have at most 31 stops: the game's designer allows more, but stores the count in 5 bits, so extra stops read back wrong.
-- **Companion.** The game has nowhere to keep rooms, station-set changes or saved route probes, so Drydock keeps them in a block of its own behind the bytes the game reads in the `.SoH`. The game stops where its data ends, so the ship is the same to it. `packages/core-rs/rust/src/companion/block.rs` has the block's layout, `inside.rs` makes its text and reads it, and the tools' `companion-inside.ts` (`splitSoh`, `withCompanion`) takes a file apart and puts it together. `loadDesign` reads a file with a block as it reads one without. `readCompanion` and `writeCompanion` read and write the text alone: the joined faces of a ship are in the text, but stand in the meshes of an open design, so only `inside.takeIn` and a save (`inside.beside`) carry them. `companion/faces.rs` has their layout and how they are found again after another program changed the ship. `companionPathOf` gives the name of the file next to the design, `<design name>.drydock.json`, that an earlier Drydock kept the text in; it is still read, and taken into the design at the next save.
+  Deleting a part removes its companion entries (name, station-set membership, hidden faces, texture marks) in the same undo step, and undo restores them—preventing ID reuse from inheriting stale metadata.
 
-  When an edit deletes a part, what the companion keeps for that part goes with it in the same undo step: its name, its place in a station set, its hidden faces and its texture marks. An undo brings them back. So a new part that gets the same id does not get them.
+  `staleEntries` reports entries referencing missing parts (for instance after external edits); they persist until cleared via `dropStaleEntries`.
 
-  `staleEntries` lists entries naming parts that the design doesn't hold, for example after another program deleted a part. Drydock reports them, and they stay in the file until `dropStaleEntries` removes them.
+  Drydock never overwrites a companion written by a newer version or an unreadable legacy file: the design opens with a warning, newer blocks pass through untouched on save, and station-set/probe edits stay refused until fixed or removed. Unknown fields—and decks/outfits from older versions—round-trip untouched.
 
-  Drydock never overwrites a companion written by a newer Drydock, nor an old companion file it can't use. The design opens with a warning, a save puts a newer block back as it was, and Drydock refuses station-set and probe edits until it's repaired or removed. Entries and keys this version doesn't know are written back unchanged, and so are the decks and outfits an earlier version kept.
+  `setStationSet`, `saveProbe`, and `deleteProbe` are companion edits sharing the design's undo history.
+- **Asynchronous checks.** `CheckHost` holds a document and history and runs checks after each edit; `CheckClient` connects over a message port. Viewport updates render immediately while the problem list indicates it is updating; stale check results are discarded.
 
-  `setStationSet`, `saveProbe` and `deleteProbe` are companion edits, each one undo step in the same history as the design's edits.
-- **Separate checks.** `CheckHost` holds a document and its history and runs the checks after every edit. `CheckClient` is the other end of a message port. The view gets the edit at once, and the problem list shows it's updating until the check for that version arrives. A result older than the one already held is discarded.
+  Drag steps skip checks and pause check execution until the drag ends. `checksFor(version)` awaits the check for a specific edit version (resolving early if a drag blocks it or checking fails). Errors are forwarded to `onChecksFailed` without halting the host.
 
-  A drag step asks for no check, and checks never run during one. `checksFor(version)` lets a caller, such as a Claude call, wait for the check of its own edit. The wait ends if a drag prevents that check or the check fails. If a check throws, the host reports it through `onChecksFailed` and keeps going.
+  `setShapeNotes` toggles shape notes. `save()` returns design bytes plus companion text (`null` when absent or unreadable, preserving what is on disk) and reports whether the companion was unreadable on open. It also emits a companion payload for empty companions when a legacy sidecar file sits at the target path, preventing stale sidecar entries from loading later. Timing callbacks fire via `onTiming`.
 
-  `setShapeNotes` turns on shape notes for the checks. `save()` returns the design's bytes and the companion's text. The text is `null` when the design has no companion, and also when the design's companion file couldn't be read, in which case the host keeps what is there. `save()` also says whether the companion was unreadable when the design opened.
+  In `packages/tools`, `startCheckWorker` is a library helper that runs `CheckHost` on a Node.js worker thread via `packages/tools/src/worker/check-worker-boot.mjs`. The Electron desktop app runs its own `packages/app/src/worker/check-worker.ts`, and the standalone MCP server runs `Session` in-process. On AEC Starseeker (1,236 parts), the first check takes ~1 s and subsequent checks take ~0.3 s (see [Core](core.md) for benchmark details).
+- **Room contents.** `placeOn`, `arrayContents`, `mirrorContents`, `alignContents`, and `spaceContents` place and arrange objects inside rooms, and `contactOn` previews where `placeOn` will land.
+- **Saved rooms.** `saveRoom` writes rooms into an open prop library; `placeRoom` and `placeProps` insert them; `savedRooms` and `roomCopies` inspect libraries and designs.
+- **Cost.** `roomCost` and `roomCosts` report each room's share of the game's memory limit.
 
-  `save()` also gives a text for a design with nothing to keep: a host writes that one when an old companion file lies where the design is saved, so its entries are never read for this design. The host reports how long each check took (`onTiming`).
+All of these helpers are exposed via [Claude tools](claude-tools.md); interior edits are also accessible from `run_script`.
 
-  In `packages/tools`, `startCheckWorker` runs a `CheckHost` on a Node worker thread, so checks don't block the standalone server or Electron's main process. The worker starts through a small boot file (`check-worker-boot.mjs`), which loads the TypeScript entry.
-  On the AEC Starseeker (1,236 parts), the first check takes about 1 second, and a check after one edit takes about 0.3 seconds. [Core](core.md) has the figures and the command that measures them.
+## Import, smoothing, shape checks, and fitting
 
-- **Contents of rooms.** `placeOn`, `arrayContents`, `mirrorContents`, `alignContents` and `spaceContents` place and arrange what stands in a room, and `contactOn` tells where `placeOn` would put it.
-- **Saved rooms.** `saveRoom`, sent to a prop library, keeps rooms as a prop. `placeRoom` and `placeProps` place them. `savedRooms` and `roomCopies` tell what a library and a design have.
-- **Cost.** `roomCost` and `roomCosts` tell what each room takes of the game's memory limit.
+`importMesh` imports OBJ, STL, and glTF/GLB models. Specify the source unit and up axis so Drydock scales to feet and rotates Y-up formats (such as glTF) to Z-up. You must explicitly choose a target: `'hull'` creates blocking Hull parts, while `'mesh'` creates walkable-through Mesh parts (matching the game's import).
 
-The Claude tools offer these functions too; [Claude tools](claude-tools.md) describes them. The interior edits are available in `run_script`.
+Run `previewImport` first to check how much of the game's 120,000,000-byte memory budget the import consumes. Imports preserve file winding and flip only faces opposing their shell; use `orient: 'outward'` to point closed shells outward, or `orient: 'file'` (`soh import --winding file`) to leave winding completely untouched (ideal for single-sided interior kit pieces).
 
-## Import, smoothing, shape checks and fitting
+Drydock rejects imports before allocating geometry if:
 
-`importMesh` imports an OBJ, STL or glTF/GLB model. You give it the file's unit and up axis, and it scales the model to feet. For a Y-up file such as glTF, it also turns the model so Z is up, as the game expects. You have to say what the model becomes, since there's no default. `target: 'hull'` makes Hull parts, which block walking. `target: 'mesh'` makes Mesh parts, which people can walk through, as with the game's own import.
+- The file exceeds 64 MB.
+- Triangle count cannot fit within Drydock's 1,200,000,000-byte safety cap (10× the game limit).
+- Available WASM memory cannot build the import in one pass (the error estimates how many triangles fit).
 
-Before anything changes, `previewImport` shows how much of the game's 120,000,000-byte memory limit the import will use. The import keeps the file's winding and only turns faces wound against the rest of their shell. `orient: 'outward'` also turns every closed shell to face out. For pieces you wound exactly as you want them, such as interior kit pieces seen from one side, use `orient: 'file'` (`soh import --winding file`), and the import turns no faces at all.
+Imports exceeding the game limit still complete, accompanied by a note that Finalize will reject the design.
 
-Drydock refuses a file before building anything when:
+For Blender interior kit pieces, you can assign palette slots per material, configure self-illumination (screens/light panels) and opacity (decals), set a shared `group`, preserve authored normals with `normals: 'file'`, and convert glTF vertex colors to corner glow via `glow`.
 
-- The file is over 64 MB.
-- Its triangles can't fit under Drydock's safety limit of 1,200,000,000 bytes (ten times the game's limit).
-- It has more triangles than Drydock has memory to build in one import. The message gives about how many fit.
+For reusable furniture, prefer a prop library ([Furniture](guide/furniture.md)). For kit pieces, import everything into one library design (grouping parts by piece name) and insert them with `placeKit` (or `soh place`), which copies the piece, transforms it, assigns the room's group, and merges new images onto shared palette sheets without duplicating images already in the ship.
 
-An import past the game's limit is still made, with a note saying Finalize will refuse the design.
+Drydock smooths normals by crease angle (40° default), splitting any face run whose cumulative bend exceeds the angle at its sharpest crease. Round shape builders default to smooth shading; `smoothParts` and `flattenParts` update shading on existing parts.
 
-Interior kit pieces come in from Blender through the same import, with a few more options. You pick a palette slot for each named material's faces, and can give a material self-illumination (for screens and light panels) or opacity (for decals). `group` puts all of a piece's parts in one group. `normals: 'file'` keeps the normals you modeled. `glow` turns glTF vertex colors into the game's corner glow, converted so they look the way they did in Blender.
+Each builder call is capped at 10,212,765 triangles (Drydock's 10× safety limit). `array`, `mesh`, `loft` (with lengthwise strips), `placeKit`, and `splitLengthwise` preflight triangle counts and refuse oversized builds. Profiles for `extrude` and `loft` allow up to 512 points; loft sections allow up to 8,192 points total. Scripts allow up to 40,851,060 total triangles across all builds and edits (see [Claude tools](claude-tools.md#triangles)). Loaded designs keep their existing normals until you change them.
 
-For furniture that you use in many designs, a prop library is usually better: refer to [Furniture](guide/furniture.md). For kit pieces, import every piece into one library design, then place pieces into a ship with `placeKit` (`soh place` on the command line). A piece is the set of parts sharing a group name. Each placement copies the piece, moves it and puts it in the room's group. It puts the pictures of the piece onto shared sheets of the palette, but not those that the ship already has.
+`setEffectIntensity(faces, value, at?)` scales surface-effect strength per face corner (default `1`).
 
-Drydock smooths normals by crease angle, 40 degrees by default, so curves look round and sharp edges stay sharp. If a run of faces bends by more than that angle in total, Drydock cuts it at its sharpest bend, so shading never blends across that bend. The round shape builders use smooth shading by default. `smoothParts` and `flattenParts` change the shading of existing parts.
+`projectPartUV` matches the game designer's planar, cylindrical, and spherical UV projections numerically.
 
-One builder call makes at most 10,212,765 triangles. This is Drydock's safety limit, ten times what a full design can have in the game. `array`, `mesh`, `loft` with lengthwise strips, `placeKit` and `splitLengthwise` count the triangles they'd make before building, and refuse if the count is over that. An `extrude` or `loft` profile can have at most 512 points, and a loft's sections at most 8,192 points in total.
+`soh check --shape` and `checkDesign(design, { shapeNotes: true })` enable shape notes: back-lit faces, collapsed/sliver faces, hull T-junctions, void shells misread by the game's inside test, ragged seams, thin wedges, flat bands on smooth parts, and shading lines. `checkDesign` also accepts `exactCompressed: false` for fast approximate sizing on large ships and rejects unknown options.
 
-A script run counts the triangles it builds and its edits add, up to 40,851,060 in total. [Claude tools](claude-tools.md#triangles) has the reasons for these limits. A loaded design keeps its own normals until you tell Drydock to change them.
+See the [Blender workflow](blender-workflow.md) for modeling hulls in Blender and importing them into Drydock.
 
-`setEffectIntensity(faces, value, at?)` sets how strongly the surface effect shows at the corners of the faces. It's 1 unless a corner has another value.
+## `soh` command line
 
-`projectPartUV` maps UVs with the game designer's planar, cylindrical and spherical projections, and its numbers match the game's exactly.
-
-On the command line, `soh import` imports a model as Hull or Mesh parts, into a new design or a copy of an existing one. `soh fit` scores how well a design's outline matches drawings of the ship. `soh render` draws the design. The full list of commands is below. The import smooths by crease angle (`--crease`). Changing the shading of existing parts and texture projection are library-only.
-
-`soh check --shape` adds shape notes. In the library, `checkDesign(design, { shapeNotes: true })` does the same. Its other option, `exactCompressed: false`, gives a quick figure for the compressed size of a large design. It refuses any other option. The notes find faces lit from behind, collapsed and sliver faces, T-junctions in hulls, void shells the game's inside test reads wrong, ragged seams, thin wedges, flat bands on a smooth part, and shading lines. (The inside test is how the game decides whether a point is inside a void.)
-
-The [Blender workflow](blender-workflow.md) shows how to build a hull in plain Blender and import it into a design, from setting up the scene to loading the design in the game.
-
-## soh command line
-
-The `soh` command-line tool runs from `packages/tools`:
+Run `soh` from `packages/tools` (examples commonly write generated files under `packages/tools/out/`):
 
 ```bash
 cd packages/tools
@@ -235,17 +231,17 @@ npm run soh -- info path/to/Design.SoH
 npm run soh -- check path/to/Design.SoH
 ```
 
-Every command except `roundtrip` works on spacecraft only. Buildings aren't supported yet, so a building design is refused.
+Every command except `roundtrip` supports spacecraft only and refuses building blueprints.
 
 | Command | Description |
 |---|---|
-| `info <file>` | Summarizes a design: name, structure, streamlining and description (as the designer's Properties dialog shows them), type, parts by kind, format versions. |
-| `check [--shape] <file>` | Runs the game's Finalize checks and the collision and pathing checks. For each problem it shows a reason, a fix, and the parts and points involved. `--shape` adds the shape notes: normals lit from behind, collapsed and sliver faces, T-junctions in hulls, void shells the game's inside test reads wrong, ragged seams, thin wedges, flat bands and shading lines. |
-| `paths <file>` | Lists the walk paths and ladder paths, with their ends in meters and feet. |
-| `render <file> <out.png> [--view v[,v...]]` | Draws the design to a PNG: one view, or a contact sheet when you give several. Or it draws from a camera with `--eye x,y,z --target x,y,z`. Other options set cutaways, overlays (voids, paths, problems), size, look, background, textures, lighting, empire colors, and door and gear states. `npm run soh -- help` lists them all. |
-| `import <mesh> --out <design.SoH> [--into <design.SoH>] [--name <name>] [--units m\|ft\|<feet per unit>] [--up y\|z] [--target hull\|mesh] [--split] [--crease <deg>]` | Turns an OBJ, STL, glTF or glb model into Hull parts, or Mesh parts with `--target mesh`, in a new design. With `--into`, it goes into a copy of an existing design, written to `--out`. A new design is named after the model file, trimmed and cleaned into a name the game accepts; `--name` gives another. It first shows the triangles, the faces it turned, the parts and the memory, and refuses the import if it would push the design past the game's limits. For kit pieces, `--material <name>=<slot>`, `--self-illumination <name>=<0-1>`, `--opacity <name>=<0-1>`, `--group <name>`, `--normals file`, `--glow` and `--winding file` match the library options above. `--help` explains each option. |
-| `place <design.SoH> --library <kit.SoH> --plan <placements.json> --out <design.SoH>` | Places interior kit pieces from a library design into a design, following a JSON plan. A piece is the set of library parts sharing a group name. It writes only `--out`, and writes nothing if it refuses a placement. `--help` explains the plan and how palette slots are copied. |
-| `fit <design.SoH> --ref <view>=<png>... --length-ft <n> [--beam-ft <n>] [--height-ft <n>] [--out <dir>] [--parts hull\|hull+mesh]` | Scores how well the design's outline matches drawings of the ship, one view at a time. With `--out`, it writes an overlay for each view. Against a real drawing, even a perfect fit scores a little under 1.000, by an amount depending on the drawing's resolution. A kept piece under 15 % of the largest piece's size gets a warning naming the view and the piece; it may be a label or a stray mark, and it still counts in the score. `--help` explains this and each option. |
-| `roundtrip <dir>` | Loads and re-saves every `.SoH` in a folder and its subfolders, and reports each file that doesn't come back byte for byte. On the archive's full `Blueprints` folder it reports the two item designs (`Items/Brain.SoH`, `Items/Lungs.SoH`) as not OK and exits with 1. That's expected, since item designs are out of scope. For a clean pass, run it on `Blueprints/Spacecraft` or `Blueprints/Buildings`. |
-| `gate <Scout.SoH> <outdir> [--sample <file>] [--gear <file>]` | Writes the gate ships for checking this tool against the game. `--sample` adds Gate4, the named design re-saved with only its name changed. `--gear` names the ship with landing gear to build Gate11 from. Without `--gear`, Gate11 uses the archive file `Pirates/SeledonShipMilitary.SoH`, next to Scout's folder. |
-| `gate --max <outdir>` | Rebuilds Gate14 and raises its detail step by step until it hits the game's first limit. It writes `limits.md` with each step's measurements and saves the last step under every limit as `Gate14-Max.SoH`, or nothing if no step stayed under them all. The output is for measuring, not for walking in the game. |
+| `info <file>` | Prints design summary: name, structure, streamlining, description (matching the Properties dialog), type, part counts by kind, and format versions. |
+| `check [--shape] <file>` | Runs Finalize, collision, and pathing checks with reasons, fixes, and affected parts/points. `--shape` appends shape notes (back-lit normals, collapsed/sliver faces, hull T-junctions, misread void shells, ragged seams, thin wedges, flat bands, shading lines). |
+| `paths <file>` | Lists walk paths and ladder paths with endpoints in meters and feet. |
+| `render <file> <out.png> [--view v[,v...]]` | Renders a PNG view, multi-view contact sheet, or custom camera (`--eye x,y,z --target x,y,z`). Supports cutaways, overlays (voids, paths, problems), size, look, background, textures, lighting, empire colors, and door/gear states. Run `npm run soh -- help` for all flags. |
+| `import <mesh> --out <design.SoH> [--into <design.SoH>] [--name <name>] [--units m\|ft\|<feet per unit>] [--up y\|z] [--target hull\|mesh] [--split] [--crease <deg>] [--normals smooth\|file] [--winding keep\|outward\|file]` | Imports an OBJ, STL, glTF, or GLB model as Hull parts (or Mesh with `--target mesh`) into a new design or a copy of `--into` written to `--out`. New designs default to a sanitized filename (`--name` overrides). Prints triangles, flipped faces, parts, and memory first; imports over the 120,000,000-byte game limit still write with a warning (only refusing above the 10× safety limit or 64 MiB file cap). Kit flags: `--material <name>=<slot>`, `--self-illumination <name>=<0-1>`, `--opacity <name>=<0-1>`, `--group <name>`, `--normals smooth\|file`, `--glow`, `--winding keep\|outward\|file`. Run with `--help` for details. |
+| `place <design.SoH> --library <kit.SoH> --plan <placements.json> --out <design.SoH>` | Places interior kit pieces (grouped by name) from a library design according to a JSON plan. Writes only to `--out` and writes nothing if any placement is refused. Run with `--help` for plan format and palette rules. |
+| `fit <design.SoH> --ref <view>=<png>... --length-ft <n> [--beam-ft <n>] [--height-ft <n>] [--contrast <n>] [--out <dir>] [--parts hull\|hull+mesh]` | Scores how well the design silhouette matches reference drawings per view, optionally writing overlays to `--out`. Real drawings score slightly below `1.000` depending on resolution. Warns when a kept piece is under 15% of the largest piece (possible label/stray mark that still counts toward the score). Run with `--help` for details. |
+| `roundtrip <dir>` | Loads and re-saves every `.SoH` recursively under `<dir>`, reporting byte mismatches. On the full archive `Blueprints` folder, exiting `1` due to `Items/Brain.SoH` and `Items/Lungs.SoH` is expected (item designs are out of scope); run against `Blueprints/Spacecraft` or `Blueprints/Buildings` for a clean pass. |
+| `gate <Scout.SoH> <outdir> [--sample <file>] [--gear <file>]` | Generates gate ships for in-game comparison. `--sample` adds Gate4 (the named design with only its name changed). `--gear` specifies the landing-gear source (defaults to archive `Pirates/SeledonShipMilitary.SoH` next to Scout's folder). |
+| `gate --max <outdir>` | Rebuilds Gate14 with increasing detail until hitting the first game limit, writing `limits.md` with measurements and saving `Gate14-Max.SoH` (the highest passing step, if any). Intended for measurement rather than in-game testing. |

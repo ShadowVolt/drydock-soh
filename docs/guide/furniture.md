@@ -1,42 +1,42 @@
 # Furniture
 
-On the **Interior** tab, switch to **Furnish**, click **Furniture** and choose a piece under **Item**. Click where it goes, and again for the next one. **R** rotates it by 15 degrees, **Esc** puts it away.
+Switch the **Interior** tab to **Furnish**, click **Furniture**, and pick an item under **Item**. Click in the room to place it, and keep clicking for additional copies. Press **R** to rotate in 15-degree increments, or **Esc** to exit placement.
 
-**Shape** and **Import** work the same way.
+**Shape** and **Import** follow the same placement workflow. The 8th **Furnish** shelf button, **Mods**, places mod displays, rigged models, and custom mod objects; see [Mods and Play with Mods](mods.md).
 
 ## Position
 
-Drag a selected piece to move it, also onto a wall or a table. Near other things it snaps flush, back to back, in line or at equal gaps. Hold **Ctrl** to place it freely.
+Drag any selected piece to reposition it, including onto walls or tabletops. Moving near nearby objects automatically snaps flush, back-to-back, in line, or at equal spacing. Hold **Ctrl** to bypass snapping for free placement.
 
-At the right:
+Right-hand placement controls:
 
-- **Put on floor**, **Put on wall** and **Hang from ceiling**
-- **Row** and **Ring** for copies. For a row along a wall, click the wall
-- **Align** and **Space evenly** for several pieces. They align with the first one selected
-- **Mirror**, which flips a piece to the other side of the room
+- **Put on floor**, **Put on wall**, and **Hang from ceiling**
+- **Row** and **Ring** to repeat copies (click a wall first to lay out a row along it)
+- **Align** and **Space evenly** for multi-selections (alignment follows the first selected piece)
+- **Mirror** to flip a piece to the opposite side of the room
 
-With **Keep rotation** on, a piece keeps its rotation when you move it to another wall or surface.
+Turn on **Keep rotation** to preserve a piece's facing angle while moving it onto another wall or surface.
 
 ## Collision
 
-People walk through furniture unless you change that. Select it and choose under **Collision**:
+Furniture defaults to walk-through unless you enable collision. Select a piece and pick an option under **Collision**:
 
-- **Solid:** one box stops people. They can stand on a low one.
-- **Exact shape:** follows the piece more closely, so that people pass under an arch.
+- **Solid:** wraps the item in one bounding box. Characters can stand on top of low solid pieces.
+- **Exact shape:** tracks the geometry more tightly so characters can pass beneath features like arches.
 
 ## Props
 
-A prop is kept in the project's library, for all its ships. It needs an open project folder.
+Props live in your project library and can be shared across every ship in an open project folder.
 
-1. Copy the parts with **Ctrl+C** and open **File › Prop Library › Open Prop Library**.
-2. Paste them there, and with them selected choose **Object › Prop › Make Prop**.
+1. Copy the desired parts with **Ctrl+C**, then open **File › Prop Library › Open Prop Library**.
+2. Paste the parts, keep them selected, and choose **Object › Prop › Make Prop**.
 3. Save the library.
-4. In the ship, click **Prop** on **Furnish** and place it.
+4. Return to your ship, open **Furnish › Prop**, and place the prop.
 
-Change the prop in the library and save, and every placed one follows. Then save the ship too. If you added parts, first select them with the whole prop and choose **Update Prop**.
+When you edit a prop in the library and save, every placed copy updates automatically; remember to save the ship file too. To include extra parts in an existing prop, select the new parts together with the full prop and run **Update Prop**.
 
-**Make Local**, in the same menu, cuts a placed prop loose from the library.
+Run **Make Local** in the same menu to unlink a placed instance from the library so you can edit it independently.
 
 ## Station blocks
 
-A new station has plain blocks for desk and seat. For a desk of your own, place the desk first and click the **Station** onto it. The screen then moves with it. Delete the seat block and put a chair in its place.
+Newly placed stations include simple placeholder blocks for the desk and seat — except **Medic** and **Transporter** stations, which place the desk, screen, and operator marker without a seat block because operators stand. To use a custom desk, place your desk first and click the **Station** directly onto it so the screen moves with the desk. Delete the default seat block and substitute any chair you prefer.

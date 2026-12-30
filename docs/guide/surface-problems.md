@@ -1,38 +1,38 @@
 # Surface problems
 
-Turn on **As in Game**, among the icons over the view, before you judge light.
+Turn on **As in Game** above the viewport before evaluating lighting.
 
 ## Dark or creased faces
 
-Select the part and choose **Shade Smooth** or **Shade Flat** under **Mesh › Shading**. This mostly happens to imported hulls. For round and sharp edges on a hull built in Drydock, see [Curves and edges](curves-and-edges.md).
+Enter **Edit mode** (**Tab**), select faces or elements, and choose **Shade Smooth**, **Shade Flat**, **Mark Sharp**, or **Clear Sharp** under **Mesh › Shading**. In **Object mode**, use **Object › Shading › Smooth by Angle…** instead. This issue shows up most often on imported hulls. For smooth versus sharp edges on hulls built inside Drydock, see [Curves and edges](curves-and-edges.md).
 
-Undersides are dark in the game too. To brighten one, raise **Self-lit** under **Finish** on the **Surface** tab.
+Undersides remain dark in OpenShores too. To lift a dark underside, raise **Self-lit** under **Finish** on the **Surface** tab.
 
 ## Black ceiling
 
-The light in a room comes from above and doesn't reach the ceiling. Select the ceiling and set **Self-lit** to 40% or more.
+Room lighting shines downward and does not hit the ceiling. Select the ceiling and raise **Self-lit** to 40% or higher.
 
 ## Dark floors in a turned room
 
-The game lights everything from the ship's own up, whichever way down is in the room. Select the room and choose **Interior › Bake Room Light**.
+OpenShores lights every room from ship-up regardless of the room's orientation. Select the rotated room and run **Interior › Bake Room Light**.
 
 ## Flicker
 
-Two faces lie in the same place. Move one of them, or delete the one nobody needs. For a flat sign, use a [mark](marks-and-displays.md).
+Two faces occupy the exact same plane and fight for depth. Move one slightly or delete the duplicate face. For flat signage or markings, use a [mark](marks-and-displays.md) instead of stacked geometry.
 
 ## Stretched or shifted texture
 
-The shape changed after the texture was laid.
+The underlying geometry changed after texturing.
 
-- **Repeating texture:** select the faces and type **Repeat size** again, under **Finish**. If it is still distorted, choose another **Mapping**.
-- **Painted texture:** unwrap the faces again in the [UV editor](textures.md#uv-editor). The painting then needs adjusting.
+- **Repeating texture:** Select the faces and re-enter **Repeat size** under **Finish**. If distortion remains, try a different **Mapping** mode.
+- **Painted texture:** Unwrap the faces again in the [UV editor](textures.md#uv-editor), then adjust your paint to match.
 
 ## Gaps
 
-Two parts or faces don't quite meet. In edit mode, turn on **Snap** and move the edge of one onto the other. Hull parts can simply reach into each other.
+Adjacent parts or faces fall slightly short of meeting. In edit mode, enable **Snap** and pull one edge onto the other. Hull parts can safely overlap each other to seal seams.
 
 ## Blurred picture
 
-- **Too few pixels:** a small picture is spread over a large area. Use a larger one, or a smaller **Repeat size**.
-- **Too large a file:** anything above 2048 pixels a side is scaled down. Use several pictures.
-- **Bands in a gradient:** the picture has only 256 colors, see [Painted textures](painted-textures.md#colors).
+- **Too few pixels:** A small image is stretched across a large area. Use a higher-resolution image or decrease **Repeat size**.
+- **Oversized file:** OpenShores scales down any texture larger than 2048 pixels on a side. Split high-detail artwork across multiple images.
+- **Color banding:** Smooth gradients band when an image is limited to 256 colors. See [Painted textures](painted-textures.md#colors) for color-depth options.

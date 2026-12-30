@@ -1,56 +1,56 @@
 # Drydock guide
 
-[Getting started](../getting-started.md) takes you from an empty file to a small ship. The pages here are for looking things up. Something wrong? Go to [Problems](#problems).
+New to Drydock? Start with [Getting started](../getting-started.md) to go from an empty file to a small flyable ship. Use the pages here as a task-by-task reference. If something looks wrong, jump straight to [Problems](#problems).
 
-**F3** in Drydock finds any command by its name, and **F1** lists the keys.
+Press **F3** anywhere in Drydock to search commands by name, or press **F1** to view every shortcut.
 
 ## Hull
 
-- [Hull shape](hull-shape.md): segments, rings, bulges, bends
-- [Curves and edges](curves-and-edges.md): round, soft and sharp
-- [Sections](sections.md): tubes, nacelles and long bodies
-- [Holes and pockets](holes-and-pockets.md): cut one shape with another
-- [Symmetry and copies](symmetry-and-copies.md): both sides, linked copies, rows and groups
-- [Sizes and reference images](sizes-and-references.md): exact lengths, snapping, plans to build from
-- [Outliner and parts](outliner-and-parts.md): Collections, Rooms, part conversion, explicit pairing
-- [Import and export](import-and-export.md): Blender and other programs
+- [Hull shape](hull-shape.md): segments, rings, bulges, and bends
+- [Curves and edges](curves-and-edges.md): round, soft, and sharp transitions
+- [Sections](sections.md): tubes, nacelles, and elongated bodies
+- [Holes and pockets](holes-and-pockets.md): cutting one shape with another
+- [Symmetry and copies](symmetry-and-copies.md): mirroring, linked copies, arrays, and groups
+- [Sizes and reference images](sizes-and-references.md): exact dimensions, snapping, and layout plans
+- [Outliner and parts](outliner-and-parts.md): Collections, Rooms, part conversion, and explicit station pairing
+- [Import and export](import-and-export.md): working with Blender and other tools
 
 ## Surface
 
-- [Color and finish](color-and-finish.md): paint, shine, glass, glow
-- [Textures](textures.md): pictures on faces, their size and place
-- [Painted textures](painted-textures.md): layers, Krita and other image programs
-- [Marks and displays](marks-and-displays.md): names, emblems, screens
-- [Panel lines and plates](panel-lines-and-plates.md): fine detail on the hull
+- [Color and finish](color-and-finish.md): paint, shine, glass, and glow
+- [Textures](textures.md): mapping, scale, and placement on faces
+- [Painted textures](painted-textures.md): paint layers, Krita, and external image editors
+- [Marks and displays](marks-and-displays.md): lettering, emblems, and live screens
+- [Panel lines and plates](panel-lines-and-plates.md): crisp hull detailing
 
 ## Interior
 
-- [Rooms](rooms.md): rooms, hallways and platforms, their shape and place
-- [Doors and windows](doors-and-windows.md): openings, and doors of your own
-- [Stairs and lifts](stairs-and-lifts.md): from floor to floor
-- [Furniture](furniture.md): placing, arranging, reusing
-- [Light and gravity](light-and-gravity.md): for a room or a part of one
+- [Rooms](rooms.md): rooms, hallways, and platforms
+- [Doors and windows](doors-and-windows.md): openings and custom doors
+- [Stairs and lifts](stairs-and-lifts.md): connecting floors
+- [Furniture](furniture.md): placing, arranging, and reusing props
+- [Light and gravity](light-and-gravity.md): whole-room and localized settings
 
 ## Ship
 
-- [Ready for the game](ready-for-the-game.md): everything a ship needs, in order
-- [Entrances and hangars](entrances.md): ramps, stairs, hangar doors
-- [Landing gear](landing-gear.md): legs that fold
-- [Stations and crew](stations-and-crew.md): workplaces, berths, crew paths
-- [Volumes and modules](volumes-and-modules.md): share out the hull
-- [Turrets and bays](turrets-and-bays.md): weapons and their gunners
-- [Finalize](finalize.md): the copy for the game
+- [Ready for the game](ready-for-the-game.md): complete ship checklist, in order
+- [Entrances and hangars](entrances.md): boarding ramps, stairs, and hangar doors
+- [Landing gear](landing-gear.md): retractable legs
+- [Stations and crew](stations-and-crew.md): workstations, berths, and crew paths
+- [Volumes and modules](volumes-and-modules.md): allocating hull volume
+- [Turrets and bays](turrets-and-bays.md): weapons and gunner setups
+- [Finalize](finalize.md): preparing the ship file for OpenShores
 
 ## Preview
 
-- [Preview](preview.md): walk, fly, give orders
-- [Test fight](test-fight.md): fire at a second ship
+- [Preview](preview.md): walking, flying, and issuing orders
+- [Test fight](test-fight.md): combat testing against another ship
 
 ## Modding
 
-- [Mods and Play with Mods](mods.md): Mod Manager, bundled kit mods, mod objects and displays, Dev Mod Folders
+- [Mods and Play with Mods](mods.md): Mod Manager, bundled kit mods, mod objects and displays, and Dev Mod Folders
 
-Open **Help › Mod Authoring Guide** for the offline OSM API 1.2 handbook for mod authors.
+Open **Help › Mod Authoring Guide** for the offline OSM API 1.2 handbook.
 
 ## Problems
 
@@ -65,19 +65,19 @@ Open **Help › Mod Authoring Guide** for the offline OSM API 1.2 handbook for m
 
 | Symptom | Page |
 |---|---|
-| Slow in space, slow in air, weak lift-off | [Slow ship](slow-ship.md) |
-| Crew stand still, empty stations | [Crew problems](crew-problems.md) |
-| Stuck in a doorway, fall through a floor, float | [Walking problems](walking-problems.md) |
-| Parts gone, see-through or not clickable | [Missing parts](missing-parts.md) |
-| Dark, creased, flickering or stretched faces | [Surface problems](surface-problems.md) |
-| Blueprint too big, no texture slot free | [Blueprint size](blueprint-size.md) |
-| Refused by Finalize or by the game | [Finalize](finalize.md#refusals) |
-| Crash, failed save, missing room names | [Lost work](lost-work.md) |
-| No 3D view, slow window, dead keys | [App problems](app-problems.md) |
+| Slow in space, slow in atmosphere, or weak lift-off | [Slow ship](slow-ship.md) |
+| Idle crew or empty stations | [Crew problems](crew-problems.md) |
+| Stuck in a doorway, falling through floors, or floating | [Walking problems](walking-problems.md) |
+| Missing, see-through, or unclickable parts | [Missing parts](missing-parts.md) |
+| Dark, creased, flickering, or stretched faces | [Surface problems](surface-problems.md) |
+| Blueprint over budget or no free texture slots | [Blueprint size](blueprint-size.md) |
+| Rejected by Finalize or OpenShores | [Finalize](finalize.md#refusals) |
+| Crash, failed save, or missing room names | [Lost work](lost-work.md) |
+| Blank 3D viewport, sluggish window, or unresponsive keys | [App problems](app-problems.md) |
 
 ## Reference
 
 - [Keys](keys.md)
 - [Game limits](game-limits.md)
-- [Texturing procedure](../texturing.md): a whole ship's surface, step by step
-- [AI Assistant pane](../claude-pane.md): Claude Code and Antigravity at work on your ship
+- [Texturing procedure](../texturing.md): full ship surface workflow, step by step
+- [AI Assistant pane](../claude-pane.md): using Claude Code and Antigravity inside Drydock

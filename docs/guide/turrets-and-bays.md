@@ -1,48 +1,48 @@
 # Turrets and bays
 
-A bay is worked from a fire control station anywhere aboard and takes hull volume. A turret is a gun that you model, with a gunner of its own, and takes none.
+A weapon bay operates from a Fire Control station anywhere inside the ship and consumes hull volume. A turret is a modeled exterior gun with a dedicated gunner position and consumes zero hull volume.
 
 ## Bay
 
-1. On the **Interior** tab, in **Furnish**, click **Station**, choose **Fire Control** and click where it goes.
-2. On the **Systems** tab, choose its module under **Modules** and give **Bay** some volume.
-3. Add a **Sensors** station and give **Sensors** some volume. Bays can't aim without them.
-4. For an energy bay, give **Capacitor** enough volume for a shot.
+1. On the **Interior** tab in **Furnish** mode, click **Station**, select **Fire Control**, and place it.
+2. On the **Systems** tab, choose the bay's weapon under **Modules** and allocate **Bay** volume.
+3. Add a **Sensors** station and allocate **Sensors** volume (bays cannot acquire targets without sensors).
+4. For energy bays, allocate enough **Capacitor** volume to power each shot.
 
-Each station works one bay. For a crew to fire it, add a crew berth.
+One Fire Control station controls one bay. Add a crew berth if you want AI crew to fire it.
 
-The station may stand anywhere, deep inside the hull too. A bay's shots, beams and projectiles alike, pass through your own ship, and it fires to every side.
+The station can sit deep inside the hull. Bay shots—beams and projectiles alike—pass straight through your ship and fire in any direction.
 
 ### Firing Point
 
-A bay's shots, flash and sound start at its firing point, in the middle of the station to begin with. To move it, select the station, click **Pick** under **Firing Point** and click a place on the ship, such as the tip of a crystal. You can also type the three numbers.
+Shots, muzzle flashes, and sound originate at the bay's firing point, which defaults to the center of the station. To move it, select the turret or weapon station on the **Interior** tab, click **Pick** under **Firing Point**, and click a spot on your ship (such as the tip of an emitter crystal), or type the three coordinates directly.
 
-The point moves with the part you clicked, not with the station. If that part is deleted, the point stays where it is. **At Station** puts it back.
+The point tracks the part you clicked rather than the station. If you delete that part, the firing point stays where it was. Click **At Station** to reset it.
 
 ## Turret
 
-1. Model a base that turns and a gun that tilts, as Mesh or Hull parts. Let the gun point the way it should at rest.
-2. Select both and choose **Moving Parts › Turret › Make Turret**.
-3. In the panel, check which one is **Base** and which is **Gun**. **Swap Base and Gun** changes them over.
-4. Check the dots in the view: **Base pivot**, **Gun pivot** and **Muzzle**. Drag them, or click **Select Base Axis**, **Select Gun Axis** or **Select Muzzle** and then an edge or a round end.
+1. Model a rotating base and an elevating gun barrel using Mesh or Hull parts, aimed in their resting direction.
+2. Select both parts and choose **Moving Parts › Make Turret**.
+3. Confirm which part is **Base** and which is **Gun**. Click **Swap Base and Gun** if they are reversed.
+4. Check the **Base pivot**, **Gun pivot**, and **Muzzle** markers in the viewport. Drag them directly, or click **Select Base Axis**, **Select Gun Axis**, or **Select Muzzle** and pick an edge or circular end.
 5. Click **Make Turret**.
-6. Choose the weapon on the **Systems** tab, under **Modules**.
+6. Assign the weapon module under **Systems › Modules**.
 
-To change the shape later, use **Detach Base** or **Detach Gun**, then **Use as Base** or **Use as Gun**, all in the same menu.
+To reshape a turret later, use **Moving Parts › Detach Base** or **Moving Parts › Detach Gun**, edit the part, and reattach with **Moving Parts › Use as Base** or **Moving Parts › Use as Gun** (inside the open Turret panel, these buttons read **Use Selected as Base** and **Use Selected as Gun**).
 
 ![Cylinder turret and barrel showing base pivot, gun pivot, muzzle, and aim rings](../pictures/guide/turrets-and-bays.webp)
 
 ## Gunner
 
-Select the turret and choose **Moving Parts › Turret › Edit Turret**. Click **Place Gunner**, then a floor inside the ship. Hide the hull parts that are in the way. The gunner can be far from the gun. For a crew gunner, add a troop berth and lay the [crew paths](stations-and-crew.md#crew-paths).
+Select the turret and choose **Moving Parts › Edit Turret**. Click **Place Gunner**, then click an interior floor (hide obstructing hull parts first if needed). The gunner station can sit far from the gun itself. For an AI gunner, add a troop berth and lay [crew paths](stations-and-crew.md#crew-paths).
 
-When somebody sits down, the gun turns with them. **Manned** shows where it points then. To change that, rotate the gunner on the **Interior** tab.
+When someone mans the turret, the barrel swings to match the gunner's facing direction. Enable **Manned** to preview that angle, and rotate the gunner on the **Interior** tab to adjust it.
 
 ## Firing map
 
-On the **Systems** tab, choose **Ship** and select the turret. The map shows where its shots are clear, where they hit the ship, and which parts are in the way.
+On the **Systems** tab, open **Ship** and select the turret. The firing map highlights clear arcs, directions blocked by your own ship, and which parts get in the way.
 
-- Crew fire only at what is on the outer side of the base, and hold fire while your own hull is in the way. A player can aim anywhere.
-- Only energy turrets can hit their own ship. Mesh parts stop no shot.
+- Crew gunners engage only targets on the outer side of the base and hold fire when your hull blocks the line of sight. Players can aim freely anywhere.
+- Only energy turrets can damage your own ship. Mesh parts never block shots.
 
-To try it all, start a [test fight](test-fight.md).
+To test weapons live, launch a [test fight](test-fight.md).

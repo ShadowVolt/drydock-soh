@@ -2,34 +2,34 @@
 
 ## Crash or power cut
 
-Open the design again. Drydock offers its copy of the unsaved work. Choose **Restore**, look at the ship, then save. The copy is made every 90 seconds, so at most the last moments are missing.
+Reopen the design and Drydock offers to restore your unsaved work. Click **Restore**, check the ship, and save. Recovery snapshots run every 90 seconds, so at most the last moments are missing.
 
-A design that never had a file is on the start page under **Recovered designs**.
+Unsaved designs that never had a file appear on the start page under **Recovered designs**.
 
-You can also open the copy yourself. It is called `Name.recovery.SoH` and lies beside the design.
+You can also open the recovery file directly: `Name.recovery.SoH`, located beside your design. If the design's folder is not writable or another tab already holds a recovery copy there, Drydock stores it in Drydock's app-data `recovery` folder instead.
 
 ## Failed save
 
-Leave the tab open and use **File › Save As…** with another folder. Then look for the cause:
+Leave the tab open and save to another folder with **File › Save As…**, then track down the cause:
 
-- **Read-only file:** turn that off in the file's properties.
-- **Folder protection:** controlled folder access in Windows Security can keep Drydock out of Documents. Allow Drydock there, or use a different folder.
-- **File in use:** the game, a virus scanner or OneDrive has it open. Wait a moment and save again.
+- **Read-only file:** Clear the read-only flag in the file's properties.
+- **Folder protection:** Windows Security Controlled Folder Access can block writes to Documents. Add an exception for Drydock or pick another folder.
+- **File in use:** OpenShores, antivirus scanning, or OneDrive may be holding the file open. Wait briefly and save again.
 
 ## Missing names and layers
 
-Drydock keeps room names, part names, paint layers and the like inside the ship's file. A save in the game's designer drops them. The ship itself is whole.
+Drydock embeds room names, part names, paint layers, and designer notes inside the ship file. Saving the ship in the OpenShores in-game designer strips that metadata while leaving the ship geometry intact.
 
-Open the ship in Drydock and choose **Restore Notes**. Later, **File › Restore Notes…** lists the copies Drydock keeps on this PC. On another PC there are none, so take the file from before the game saved it.
+Reopen the ship in Drydock and click **Restore Notes**. Later, **File › Restore Notes…** lists every local backup stored on this PC. Backups do not transfer to other PCs, so keep a copy from before you saved in-game.
 
 ## Moved design
 
-The `textures` folder beside a design holds its original pictures and paint layers. Move both together. **Save As…** copies them for you.
+The `textures` and `references` folders beside a design hold source images, paint layers, and reference pictures. Always move the design file together with those folders. **File › Save As…** copies both folders and rebases prop library references automatically.
 
 ## File changed outside
 
-If another program changes the open file, Drydock offers two buttons. **Reload** opens the changed file. **Keep Open Version** stays with the ship you see. If you need both, keep the open version and save under another name.
+If another program modifies the open file on disk, Drydock presents two choices: **Reload** loads the updated file, while **Keep Open Version** keeps what is currently open. To preserve both, click **Keep Open Version** and save under a new name.
 
 ## Unwanted changes
 
-**Edit › Undo History…** lists the steps so far, and a click goes back to any of them. The list is gone once the tab is closed.
+Open **Edit › Undo History…** to view every recorded step and click any entry to revert. The undo list clears once you close the tab.

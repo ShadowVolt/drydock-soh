@@ -1,34 +1,34 @@
 # Testing
 
-## Test files
+## Test fixtures
 
-Some tests read files that are not in the repository. Put them in `resources/`, which git ignores, or name their folder in a variable:
+Some tests depend on external files that are not checked into git. Place them in `resources/` (gitignored) or override their paths via environment variables:
 
-| Files | Location | Variable |
+| Fixtures | Default path | Environment variable |
 |---|---|---|
-| Sample ships, for example `Normandy.SoH` | `resources/` | `SOH_SAMPLES` |
-| The designs of the game's source archive | `resources/Shores-of-Hazeron-v.7b2/Blueprints` | `SOH_FIXTURES` |
-| The game's source | `resources/Shores-of-Hazeron-v.7b2` and `resources/OpenShoresMain` | None |
+| Sample ships (such as `Normandy.SoH`) | `resources/` | `SOH_SAMPLES` |
+| Archive blueprint designs | `resources/Shores-of-Hazeron-v.7b2/Blueprints` | `SOH_FIXTURES` |
+| Game source trees | `resources/Shores-of-Hazeron-v.7b2` and `resources/OpenShoresMain` | — |
 
-If a file is not there, most of the tests that need it fail, and the message gives the name of the file. Some tests skip themselves, and their name says why. Thus look at the number of skipped tests after a run.
+Most tests fail loudly with the missing filename when a fixture is absent; a few skip themselves with an explanation in their test name. Always check the skipped count after a run.
 
-A new test finds these files through `tools/test/files.ts`. Its `itWith` makes a test that fails if a file is missing.
+New fixture-based tests should load files through `tools/test/files.ts`, whose `itWith` helper fails when a required file is missing.
 
-The textures and pictures of the game are in the repository ([Renders](library.md#renders)), so their tests always run.
+Bundled game textures and pictures live in the repository (see [Renders](library.md#renders)), so their tests always run.
 
-## Run the tests
+## Running tests
 
-Run these commands from the root of the repository.
+Run these commands from the repository root:
 
-| Command | Description |
+| Command | Purpose |
 |---|---|
-| `npm test` | The unit tests of all the packages: the vitest projects `repo`, `zlib-wasm`, `zstd-wasm`, `core-rs`, `tools`, `mcp` and `app`. |
-| `npm test -w @drydock-soh/tools` | The unit tests of one package. |
-| `npm run test:perf` | The time budgets of the app ([Time budgets](#time-budgets)). |
-| `npm run test:smoke -w @drydock-soh/app` | The app itself ([Smoke test](#smoke-test)). |
-| `cargo test --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked` | The tests of the Rust crate. No `npm` command runs them. |
+| `npm test` | Runs unit tests across all Vitest projects: `repo`, `zlib-wasm`, `zstd-wasm`, `core-rs`, `tools`, `mcp`, and `app`. |
+| `npm test -w @drydock-soh/tools` | Runs unit tests for a single package. |
+| `npm run test:perf` | Runs app performance time budgets ([Time budgets](#time-budgets)). |
+| `npm run test:smoke -w @drydock-soh/app` | Runs the Electron smoke test suite ([Smoke test](#smoke-test)). |
+| `cargo test --workspace --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked` | Runs Rust crate unit tests across all four workspace crates (not invoked by any `npm` script). |
 
-To run one file, or the tests with a text in their name, use `npx vitest` in the folder of the package:
+To target a single file or test name pattern, run `npx vitest` inside the package directory:
 
 ```bash
 cd packages/tools
@@ -36,103 +36,110 @@ npx vitest run test/edits.test.ts
 npx vitest run test/edits.test.ts -t "part of a name"
 ```
 
-The `npm` commands run vitest at a low priority with 4 workers (`tools/vitest-low.mjs`), so that you can continue to use the computer. If you add `-- --maxWorkers=8`, that number replaces the 4.
+The `npm` test scripts invoke Vitest at low process priority with 4 workers (`tools/vitest-low.mjs`) to keep your workstation responsive. Pass `-- --maxWorkers=8` to override the worker count.
 
-The `repo` project is in `tools/test`. It examines the repository itself: the citations of the game's source.
+`vitest.config.ts` registers a `repo` project for `tools/test/**/*.test.ts`; `tools/test/` currently holds shared test helpers (no `*.test.ts` files).
 
-### Read the counts
+### Interpreting results
 
-**Green runs.** A green run is not a proof by itself. Look at these things:
+A green exit code alone is not sufficient proof. Always inspect:
 
-- **Number of tests.** A filter can match nothing.
-- **Number of skipped tests**, and the names of the files that were missing.
-- **Module.** The tests can run on a module that does not have your change. Refer to [Rust core](#rust-core).
+- **Executed test count** — confirm a filter didn't match zero tests.
+- **Skipped test count** — check which fixtures were missing.
+- **Active WASM module** — confirm TypeScript tests actually loaded your rebuilt module (see [Rust core](#rust-core)).
 
-When you report a run, give the number of tests that ran and that were skipped, the commit and the module.
+When reporting a test run, include the executed count, skipped count, commit hash, and WASM module tested.
 
 ## Rust core
 
-The core is written in Rust and compiled to a WebAssembly module ([Core](core.md)). These tests look at it:
+The core engine is written in Rust and compiled to WebAssembly ([Core](core.md)). Four layers cover it:
 
-- **Crate tests** (`cargo test`) test one function or one rule in Rust.
-- **`core-rs` project.** It tests the module, its loader and its api. It also holds the tests that compare the core with the game: the formats of the files, the size check, and the pixels of the polygon fill.
-- **`tools`, `mcp` and `app` projects.** They test what a user gets. They run on the module.
-- **Smoke test.** It runs the app.
+- **Rust crate tests** (`cargo test`) exercise individual functions and rules directly in Rust.
+- **`core-rs` Vitest project** validates the WASM module, loader, curated API, file formats, size checks, and polygon-fill pixel accuracy.
+- **`tools`, `mcp`, and `app` Vitest projects** test user-facing behavior through the WASM module.
+- **Smoke test** exercises the full Electron app end to end.
 
-**Module under test.** The tests in TypeScript use the committed module, `packages/core-rs/core-rs.wasm`, or the file that `SOH_CORE_WASM` names. Some tests also use `packages/core-rs/core-rs-harness.wasm`, a second module with more ops for tests. If you changed the Rust code, first build [a quick module](core.md#quick-module). If you do not, the tests test the old code and pass.
+**Module under test.** TypeScript tests load the committed `packages/core-rs/core-rs.wasm` unless `SOH_CORE_WASM` points to another binary. Some tests also load `packages/core-rs/core-rs-harness.wasm`, which exposes extra comparison ops. After editing Rust code, build a [quick module](core.md#quick-module) and set `SOH_CORE_WASM`—otherwise TypeScript tests silently pass against the old committed binary.
 
 | Check | Command |
 |---|---|
-| Compilation of the Rust code | `cargo check --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked` |
-| Tests of one Rust file | `cargo test --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked model::history` |
-| Lint | `cargo clippy --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked --all-targets -- -D warnings` |
-| Claude's tools on your module | `npm test -w @drydock-soh/tools`, with `SOH_CORE_WASM` |
-| The app, with its windows and files | `npm run test:smoke -w @drydock-soh/app` |
+| Compile check | `cargo check --workspace --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked` |
+| Single Rust module | `cargo test -p drydock_engine --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked model::history` |
+| Clippy lint | `cargo clippy --workspace --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked --all-targets -- -D warnings` |
+| MCP tools against custom WASM | `npm test -w @drydock-soh/tools` (with `SOH_CORE_WASM` set) |
+| Full Electron app | `npm run test:smoke -w @drydock-soh/app` |
 
 ### Polygon fill
 
-`packages/core-rs/test/fill.test.ts` compares the polygon fill and the one-pixel pen with stored pixels, and with images that the Qt library in the game client painted. `packages/core-rs/test/fixtures/fill-pixels.br` has the stored pixels. The top of the test tells where they come from. They cannot be made again, so do not change the shapes in `packages/core-rs/test/fill-shapes.ts`.
+`packages/core-rs/test/fill.test.ts` compares the polygon fill and one-pixel pen rasterizer against stored reference pixels painted by the game client's Qt library. The reference data lives in `packages/core-rs/test/fixtures/fill-pixels.br` (see the test header for provenance). Because those reference pixels cannot be regenerated, do not alter the test shapes in `packages/core-rs/test/fill-shapes.ts`.
 
 ## Smoke test
 
-The smoke test opens the built app and uses it as a user does. Build the app first:
+The smoke test launches the built desktop app and drives it like a user. Build first:
 
 ```bash
 npm run app:build
 npm run test:smoke -w @drydock-soh/app
 ```
 
-It runs the app that you built last. Thus, after a change in the Rust code, build a quick module, set `SOH_CORE_WASM`, build the app again, and keep the variable set for the test.
+It runs whichever build you created last. When testing Rust changes, build a quick module, set `SOH_CORE_WASM`, rebuild the app, and keep `SOH_CORE_WASM` exported while running the smoke test.
 
-| File in `packages/app/test/smoke` | Description |
+| File in `packages/app/test/smoke` | Coverage |
 |---|---|
-| `app.smoke.test.ts` | The windows, the files, the edits and the tools of the app. |
-| `interior.smoke.test.ts` | The Interior tab. |
-| `panel-keys.smoke.test.ts` | Who has the keys after a control of a panel was used. |
-| `preview.smoke.test.ts` | Preview. |
-| `view-probe.smoke.test.ts` | A small probe app. It does not use the built app. |
+| `app.smoke.test.ts` | Windows, files, edits, and app tools |
+| `interior.smoke.test.ts` | Interior tab workflows |
+| `panel-keys.smoke.test.ts` | Keyboard focus restoration after using panel controls |
+| `platforms.smoke.test.ts` | Hull-interior room creation and platforms with independent gravity |
+| `preview.smoke.test.ts` | Preview mode |
+| `rooms-by-hand.smoke.test.ts` | Interactive pointer-and-key room building, undo, and Preview walkability |
+| `view-probe.smoke.test.ts` | Standalone probe app (does not load the full built app) |
 
-To run one file, give a part of its name. To run some cases only, give a part of their names:
+Filter by test-title substring (there is no `-t` flag, and filters do not match filenames):
 
 ```bash
 npm run test:smoke -w @drydock-soh/app -- interior
-npm run test:smoke -w @drydock-soh/app -- -t "surface paint"
+npm run test:smoke -w @drydock-soh/app -- "surface paint"
 ```
 
-The cases for layers start with `surface paint` and `paint layers`. The case for images that are not square starts with `surface sizes`.
+Layer tests start with `surface paint` and `paint layers`; non-square image tests start with `surface sizes`.
 
-| Variable | Description |
+| Environment variable | Effect |
 |---|---|
-| `DRYDOCK_SMOKE_HIDDEN=1` | The windows open and draw as always, but you cannot see them, and they do not show in the taskbar. They take neither the focus nor the mouse of the PC: the test uses a replacement for the two. The cases of `view-probe` need the real focus, so a hidden run skips them. |
-| `DRYDOCK_SHOTS=<folder>` | Many cases put their screenshots in this folder. |
-| `DRYDOCK_PARITY_GPU=1` | The GPU part of the render parity check ([Parity check](parity-check.md)). |
+| `DRYDOCK_SMOKE_RUNS=<1-8>` | Number of smoke-test worker runs executed in parallel by `packages/app/scripts/smoke.mjs` (default `4`). |
+| `DRYDOCK_SMOKE_HIDDEN=1` | Runs windows offscreen with no taskbar entry, using synthetic focus and pointer input so your desktop stays undisturbed. `view-probe` tests require real focus and are skipped in hidden mode. |
+| `DRYDOCK_SHOTS=<folder>` | Saves screenshots from supported smoke tests into `<folder>`. |
+| `INTERIOR_SHOTS=<folder>` | Saves screenshots from interior, platforms, and rooms-by-hand smoke tests into `<folder>`. |
+| `DRYDOCK_PARITY_GPU=1` | Enables the GPU half of the render parity check ([Parity check](parity-check.md)). |
 
-The smoke test starts the app with `DRYDOCK_CHECK_BUFFERS=1`. The document worker then logs each event that it sends with bytes from a larger shared buffer, and the test fails if the log has such a line. You can also set this variable when you start the app yourself.
+Smoke tests launch the app with `DRYDOCK_CHECK_BUFFERS=1`, causing the document worker to log any message carrying slices from a larger shared buffer; any logged warning fails the test. You can also set this variable during manual runs.
 
-## Systems, Finalize and the game library
+## Systems, Finalize, and the game library
 
-- `packages/tools/test/systems-s2-gate.test.ts` is the gate for the first part of Systems S2. It does the jobs of a user through the tools that Claude has, on a ship that it builds. It swaps the module of a bay and of a shield station, does undo and redo, saves and opens the design again. It reads `list_crew_roles` before and after a barrier walls off the helm from its berth. It places a console prop and a door prop two times each, from a prop library that it writes, and examines the ties, the notes, the checks and the crew rows. It moves the gun of a turret and then the gunner's place with `move_turret_piece`. It finalizes the ship with its turret and its props. Each job works in its own temporary folder.
-- No test communicates with the game. The library tests use a fake library hook in a temporary folder (`packages/app/test/helpers/fake-hook.ts`).
-- The app's smoke test has cases for the Systems tab. Their names start with `systems`. When a smoke case saves to the library, it also uses the fake hook.
+- The Systems end-to-end gate test (`systems-*-gate.test.ts` in `packages/tools/test/`) exercises complete user workflows through MCP tools on a freshly built ship: swapping bay and shield-station modules, undo/redo, save/reopen, checking `list_crew_roles` before and after walling off the helm from its berth, placing console and door props twice each from a temporary prop library (verifying ties, notes, checks, and crew rows), moving a turret's gun and gunner spot with `move_turret_piece`, and running Finalize. Each scenario runs in its own temporary directory.
+- No test talks to the live game client. Library tests substitute a fake hook in a temporary directory (`packages/app/test/helpers/fake-hook.ts`).
+- Systems tab smoke tests begin with `systems` and likewise use the fake hook when saving to the library.
 
 ## Time budgets
 
-A time budget (`*.perf.test.ts`) fails when an operation takes more than its limit. Run the budgets on the main machine, when it is cool and does nothing else, with the release module: a quick module is slower.
+Performance budget tests (`*.perf.test.ts`) fail if an operation exceeds its time threshold. Run them on a cool, idle development machine against the release WASM module (quick modules are slower):
 
 ```bash
-npm run test:perf                  # All, one file at a time.
-npm run test:perf -- sheet-view    # One file.
+npm run test:perf                  # All suites, sequentially (one file at a time).
+npm run test:perf -- sheet-view    # Single suite.
 ```
 
-| File in `packages/app/test` | Description |
+| File in `packages/app/test` | Benchmark |
 |---|---|
-| `box-through.perf.test.ts` | Box select through 5,000 parts. |
-| `door-panel.perf.test.ts` | The start values of the door panel. |
-| `outliner-rows.perf.test.ts` | The rows of the Outliner for 5,000 parts. |
-| `sheet-view.perf.test.ts` | The Source view, and the view while the opacity changes. |
-| `systems.perf.test.ts` | The Systems answer, the Crew section after it, and the preview of a module under the pointer, on the largest community designs. |
-| `wire.perf.test.ts` | The wireframe of a part with 50,000 triangles. |
+| `box-through.perf.test.ts` | Box selection through 5,000 parts |
+| `door-panel.perf.test.ts` | Initial values for the door panel |
+| `interior-hover.perf.test.ts` | Pointer hover hit-testing over 200 rooms (4 ms frame budget) |
+| `open-texture.perf.test.ts` | Open-texture view, strip lighting, and hit-testing on 45,000 triangles and 15 textures |
+| `outliner-rows.perf.test.ts` | Outliner rows for 5,000 parts |
+| `scene-outliner.perf.test.ts` | Unified Scene Outliner lazy expansion and row bounds on 5,000 parts / 500 rooms |
+| `sheet-view.perf.test.ts` | Source view rendering and live opacity adjustments |
+| `systems.perf.test.ts` | Systems panel query, Crew section update, and hovered module preview on the largest community designs |
+| `wire.perf.test.ts` | Wireframe edge extraction for a 50,000-triangle part |
 
-## Long tests
+## Timeouts
 
-A test has a time limit: 30 s in `tools`, `mcp` and `app`, and 120 s in `core-rs`. A test near its limit fails when the computer is busy. Divide such a test into more cases, and keep all its checks.
+Default test timeouts are 30 s in `tools`, `mcp`, and `app`, and 120 s in `core-rs`. If a test sits close to its limit and flakes under load, split it into smaller cases while keeping all assertions.

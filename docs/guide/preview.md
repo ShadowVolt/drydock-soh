@@ -1,84 +1,86 @@
 # Preview
 
-**F5** runs the ship by the game's rules: walk through it, fly it, give orders. **F5** again ends it. Walking and flying change nothing in the design.
+Press **F5** to run your ship under the game's simulation rules: walk aboard, fly it, and issue crew orders. Press **F5** again to stop. Nothing you do while walking or flying modifies your design file.
 
 ## Start
 
-The arrow beside **Preview** opens the options. Drydock keeps them for the next start.
+Click the arrow beside **Preview** to configure startup options (saved for future sessions):
 
-- **Ship location:** on the ground, in space, in the air or under water.
-- **Start position:** aboard, outside, or where the camera is.
-- **Ship quality:** the quality of the parts, the same number as on the **Systems** tab.
+- **Ship location:** on the ground, in space, in the air, or underwater.
+- **Start position:** aboard, outside, or at the current camera.
+- **Ship quality:** matches the part quality setting on the **Systems** tab.
+- **Enemy ship:** load a target ship for a test fight.
+- **Clouds** and **Planets:** toggle atmosphere clouds and nearby planets.
 
-The ship starts without power, so it is dark. **P** turns the power on.
+Ships start unpowered and dark. Press **P** to switch power on.
 
-**Enter** or a right-click frees the cursor. A bar appears with ship location, power, crew and other switches. **Enter** takes the cursor back.
+Press **Enter** or right-click to unlock the cursor and open the quick bar (**Location**, **Ship**, **Crew**, **Fight**, **Tune**, and **Leave**), or hold **Ctrl** to free the cursor temporarily. Press **Enter** again to recapture the cursor, or press **Esc** to step back and leave Preview.
 
 ## On foot
 
-**E** opens a door, takes hold of a ladder or sits down at a station. In a lift, press the number of the stop. **Shift+Enter** ends Preview on the spot with the part you look at selected.
+Press **E** to open doors, grab ladders, or sit at stations. Inside a lift, press a number key to pick a stop. Press **Shift+Enter** to exit Preview immediately with whatever part you are looking at selected.
 
-To walk at your own character's height, choose its file under **Preferences › View** and press **B** in Preview.
+To test with your character's height, select your character file under **Preferences › View** and press **B** in Preview.
 
-## Flight by hand
+## Manual flight
 
-Sit down at the helm. The keys are the Classic set. For the Modern set, press **N** before you sit down.
+Sit at the helm. Controls default to the Classic set; press **N** before sitting down to switch to the Modern set.
 
 | Key | Action |
 |---|---|
-| **G** | Gravity drive on or off |
+| **G** | Toggle gravity drive |
 | **Page Up**, **Page Down** | Throttle |
-| **W S**, **A D**, **Z C** | Pitch, turn, roll |
+| **W S**, **A D**, **Z C** | Pitch, yaw, roll |
 | **Arrow keys** | Thrust up, down, left, right |
 | **Space** | Brake |
 | **Delete** | All stop |
 | **Shift+G** | Landing gear |
 
-**Takeoff:** turn on the drive, hold **Up**, then raise the throttle.
+**Takeoff:** enable the gravity drive, hold **Up**, then increase throttle.
 
-**Landing:** come in slowly and level, lower the gear, stop with **Delete** and **Space**, and hold **Down** until the ship stands.
+**Landing:** approach slowly and level, lower the landing gear, stop with **Delete** and **Space**, and hold **Down** until settled on the ground.
 
-## Flight by the crew
+## Autonomous crew flight
 
-The ship needs power and crew at the helm and at a navigator station. Leave both seats to them.
+Ensure the ship has power plus crew assigned to both the helm and navigator stations, then leave both seats vacant.
 
-1. Press **F2** for the **Spacecraft** window.
-2. Choose an order with **Up** and **Down**: travel, orbit, land or wait.
-3. Go to **New** with **Left** and **Right**, and press **Enter**. **Add** puts further orders after it.
+1. Press **F9** (or **F2**) to open the **Spacecraft** window.
+2. Select an order with **Up** and **Down** (travel, orbit, land, or wait).
+3. Move to **New** with **Left** and **Right**, then press **Enter**. Use **Add** to queue follow-up orders.
 
-The window also says what is holding up an order.
+The window also reports anything blocking an order.
 
-For several orders in a row, press **Shift+F3**, select an officer and choose **Take The Con**. Without an officer in charge, no order is ticked off by itself.
+To execute multiple queued orders automatically, press **Shift+F3**, select an officer, and pick **Take The Con**. Without an officer in charge, orders will not advance automatically.
 
-**F4** lists everybody aboard, what they are doing and what stopped them. Select one and press **Enter** to leave Preview at that place. See [Crew problems](crew-problems.md).
+Press **F4** to inspect every person aboard, their current task, and any blockers. Select an entry and press **Enter** to exit Preview at that spot. See [Crew problems](crew-problems.md).
 
 ## Top View
 
-**Backspace** switches between the seat and Top View, from above the ship. **[** and **]** change the height.
+Press **Backspace** on foot or seated to toggle overhead Top View (at Sensors, **Backspace** unlocks targets instead). Use **[** and **]** to change camera distance (closer or farther), and **Ctrl+[** and **Ctrl+]** to change camera angle.
 
 ## Changes in flight
 
-**F8** opens the volume sliders, and the ship follows at once. The changes go into the design, one undo step each. A new module restarts the ship.
+Press **F8** to adjust system volume sliders live; each change updates the design immediately as one undo step. Changing a module restarts the simulation.
 
-**Shift+F5** restarts with any other change to the design.
+Press **Shift+F5** to restart Preview after making any other edits to the design.
 
 ## Mods in Preview
 
-Enabled code mods (WebAssembly) and signed asset packs run live inside Preview, including the bundled kit mods (`displays`, `announcer`, `immersion`, `part-fx`, and `voice-default`):
+Enabled WebAssembly code mods and signed asset packs run live inside Preview, including the bundled kit mods (`displays`, `announcer`, `immersion`, `part-fx`, and `voice-default`):
 
 - 2D telemetry displays and 3D holograms update from live Preview telemetry.
 - Animated tagged parts, fold-out displays, rigged models, dynamic lights, and particles react to power, alert level, FTL, landing gear, and damage.
 - 3D audio plays computer voice callouts, alert klaxons, and combat effects.
-- Folders registered under **Mods Manager › Advanced › Dev Mod Folders** reload live when you click **Validate & Reload All**.
+- Folders registered under **Tools › Mods… › Advanced › Dev Mod Folders** (or via **Mod Manager** → **Manage Mods…** on the Welcome screen) reload live when you click **Validate & Reload All**.
 
 See [Mods and Play with Mods](mods.md) for details.
 
 ## Differences from the game
 
-- **P** and **I** on foot switch the power and the landing gear. In the game, the crew and the pilot do that.
-- Flying too fast and hard falls do no damage. Preview tells you when they would.
-- A ship in the air stays where it is until its drive runs. In the game it would fall.
-- If one of the crew falls out in the air, they are put back aboard.
-- There are only two star systems. Their worlds stand still.
-- Flying characters have to walk.
-- Designer stations and game tables can't be used. Some buttons at the other stations do nothing.
+- **G**, **P**, and **I** cycle ship location and toggle power and landing gear while on foot; in OpenShores, crew and pilots handle those controls.
+- Overspeed flight and hard falls deal no damage, though Preview warns when they would.
+- Ships left in mid-air hold position until the drive engages instead of falling.
+- Crew who fall overboard in atmosphere are placed back aboard.
+- Only two star systems exist, and their worlds stay stationary.
+- Flying characters must walk instead of flying.
+- Designer stations and game tables are inactive, and some buttons at other stations have no effect.

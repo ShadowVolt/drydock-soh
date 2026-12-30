@@ -1,46 +1,50 @@
 # Textures
 
-On the **Surface** tab, in **Materials**, select a part, or turn on **Faces** and select faces. Click **Add** and choose **From library…** for the game's own textures or **From file…** for a picture of yours. It goes on the selected faces.
+On the **Surface** tab under **Materials**, select a part (or enable **Faces** and pick individual faces). Click **Add**, then pick **From library…** for built-in game textures, **From file…** for a custom image, or **From clipboard** to paste an image directly. The texture applies to your selection.
 
-For a texture already in the list, drag its row onto a face, or select faces, click the row and then **Apply**.
+To reuse a texture already in the list, drag its row directly onto a face, or select faces, click the row, and click **Apply**. In **Palette**, toggle **Include overlays, effects and paint** to count them alongside textures, and set **Repeat size** for quick rescaling.
 
-A picture from a file comes in as one of two kinds:
+Images imported from disk take one of two kinds:
 
-- **Surface** repeats across the faces: plating, carpet, fabric.
-- **Picture** is laid once: a sign, a poster, a painted sheet.
+- **Surface** tiles across faces (plating, carpet, fabric).
+- **Picture** appears once without tiling (signs, posters, painted sheets).
 
-If a color hides the texture, tick **No paint** under **Finish**.
+If a paint color covers up the texture, check **No paint** under **Finish**.
 
 ## Size and position
 
-Both are under **Finish**, below **Texture**.
+Find these controls under **Finish**, below **Texture**:
 
-- **Repeat size** is the width of one repeat on the ship.
-- **Mapping** is the way it is wrapped: **Box** for most parts, **Cylinder** for tubes, **Plane** for one flat side. A **Picture** has **Fit** in their place.
+- **Repeat size:** Sets the real-world width of one tile on the ship.
+- **Mapping:** Picks the projection. **Surface** textures offer **Automatic**, **Keep**, **By facing**, **Box**, **Cylinder**, and **Plane**. **Picture** textures offer **Automatic**, **Keep**, and **Fit**.
+- **Detail:** Weights selected faces **High**, **Normal**, or **Low** for unwrap space.
+- **Texels:** Switches selected faces between **Shared** (halving memory across mirrors) and **Own** (unique texels per side).
 
 ## UV editor
 
-For anything these two can't do, open the **UV Editor** over the view (**Alt+U**). It shows the selected faces laid flat on their picture, in connected pieces called islands.
+In **Detailing**, the **UV Editor** opens automatically (toggle it with **UV Editor** above the viewport or **Alt+U**). It flattens the selected faces onto the image as connected pieces called islands.
 
-1. In edit mode, select the edges where the texture may break: sharp corners, hidden sides. Click **Seams**, then **Mark Seam**.
-2. Select the faces, click **Unwrap** and choose **Unwrap**.
-3. Move the islands over the picture with **G**, **R** and **S**.
-4. **Pin** (**P**) holds the selected corners in place in the next unwrap. **Pack Islands** arranges the islands without overlap.
+Its command bar provides **Unwrap** (**U**), **Seams** (**Ctrl+E**), **Pack Islands** (**Ctrl+P**), **Weld**, **Snap**, **Align**, **Pin**, and **Unpin**:
 
-If a pattern breaks between two faces of a part, select the second one and choose **Continue from Neighbors** in the **Unwrap** menu.
+1. In edit mode, select edges where the texture can break cleanly (sharp corners or hidden sides), then click **Seams** and **Mark Seam**.
+2. Select the faces, click **Unwrap**, and choose **Unwrap**.
+3. Position islands over the image using **G**, **R**, and **S**.
+4. Use **Pin** (**P**) to lock selected corners across future unwraps, and **Pack Islands** to arrange islands without overlap.
 
-**Checker** and **Stretch**, over the view in **Detailing**, show where a texture is distorted.
+If a pattern breaks between two adjacent faces, select the second face and choose **Continue from Neighbors** in the **Unwrap** menu.
+
+Under **UV view** above the viewport in **Detailing**, five display buttons help inspect coverage: **Only This Texture**, **Checker**, **Density**, **Stretch**, and **Seams**.
 
 ## Changes to the shape
 
-When you move points, the texture stretches with them, unless you turn on **Correct UVs** first, under **Options** in the header. For a repeating texture, typing **Repeat size** again also helps.
+Moving points stretches existing textures unless you enable **Correct UVs** first under **Options** in the header. For repeating textures, re-entering **Repeat size** also cleans up stretching.
 
 ## Trim sheets
 
-A trim sheet is one picture made of strips, such as wall panels, borders and rails, that many faces share.
+A trim sheet packs several strips—such as wall panels, borders, and rails—into one shared image.
 
-1. In **Detailing**, click **New** over the list of textures and choose **Trim Sheet…**. For a finished picture, click it in the list and then **Use as Trim Sheet**.
-2. Select the faces, a whole part or a room.
-3. Click **Map to Best Strips** in the UV editor. Each run of faces gets the strip that fits its height. **Map** beside a strip lays the faces on that one.
+1. In **Detailing**, above the **Textures** list (which provides **New** and **Pack**), click **New** and choose **Trim Sheet…**. To reuse an existing image, select it and click **Use as Trim Sheet** on the texture card (or **Use as Trim Sheet…** in its row context menu).
+2. Select the faces, part, or room you want to texture.
+3. In the UV editor, choose a strip **Layout** (**Keep proportions** with **Tapering faces**, **Stretch to height**, or **True size**), optionally toggle **Flip**, **Rotate**, or **Skip textured faces**, then click **Map to Best Strips** (with **Try Other Strips** to cycle alternatives and **Select Face Run** to expand along matching faces) or click **Map** beside a specific strip.
 
-For slots and memory see [Blueprint size](blueprint-size.md), for a picture of your own [Painted textures](painted-textures.md), and for the surface of a whole ship the [texturing procedure](../texturing.md).
+See [Blueprint size](blueprint-size.md) for slots and memory limits, [Painted textures](painted-textures.md) for custom artwork, and the [texturing procedure](../texturing.md) for a full-ship workflow.

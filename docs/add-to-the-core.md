@@ -1,35 +1,35 @@
-# Add to the core
+# Add to the Core
 
-This page tells how to add an edit, a question or a check to the core in Rust. It gives the files to touch, in order. Each section uses one short example that is in the code now.
+This guide walks through adding an edit, a question, or a check to the Rust core, listing every file you need to update in order. Each section follows a real example from the codebase.
 
-Before you start, read [Core](core.md) and install the Rust tools ([the versions](core.md#tools)). `packages/core-rs/rust/src/OUTLINE.md` tells how the Rust code writes numbers, options, refusals and lists. Its table "One home for each small helper" tells where the vectors, the tolerances and the number text are. Do not write a second one.
+Read [Core](core.md) first and install the required Rust toolchain ([Tools](core.md#tools)). `packages/core-rs/rust/src/OUTLINE.md` defines conventions for numbers, options, refusals, and lists—check its "One home for each small helper" table before adding any vector, tolerance, or number-formatting helper so you don't duplicate existing utilities.
 
-In this page, a path that starts with `rust/` or `src/` is in `packages/core-rs`.
+Throughout this page, paths starting with `rust/` or `src/` are relative to `packages/core-rs`.
 
-## Common rules
+## General rules
 
-- **Refusals.** A function that can refuse gives a `Result` with a `SohError`. A refusal changes nothing. Do not use `panic!`, `unwrap` or an index that can be out of range on something that a file or a caller gives: a panic ends the instance of the module.
-- **Unchanged designs.** When nothing changes, give back the same `Arc`. Undo, the patches and the kept answers use this to see that nothing changed.
-- **Number functions.** Use those of `rust/src/js/`. `sin`, `pow` and `hypot` come from `jsmath.rs`. Then the result is the same on each computer.
-- **Cites.** For a rule of the game, write the file and the lines of the game source in the comment, in the form that the other comments have.
-- **`unsafe`.** It is only for `rust/src/boundary.rs`. The compiler refuses it in all other files.
-- **New Rust files.** A new file needs a `mod` line in the `mod.rs` of its folder. If it brings edits, it also needs a `register` function, with a line in the list `MODULES` (`rust/src/planned.rs`). `test/registers.test.ts` fails if that line is missing.
+- **Refusals.** Fallible functions return `Result<_, SohError>` and leave state unchanged on error. Never call `panic!`, `unwrap`, or unchecked indexing on file or caller input—a panic permanently traps that WASM instance.
+- **Unchanged designs.** Return the original `Arc` when nothing changes. Undo history, patch generation, and caching rely on pointer equality to detect no-ops.
+- **Deterministic math.** Use helpers under `rust/src/js/` (`sin`, `pow`, and `hypot` come from `jsmath.rs`) so results match identically across platforms.
+- **Game citations.** When implementing a game rule, cite the game source file and line numbers in the same comment format used nearby.
+- **`unsafe`.** Allowed only in `rust/src/boundary.rs`; the compiler forbids it everywhere else.
+- **New Rust modules.** Declare every new file with a `mod` line in its directory's `mod.rs`. If it defines edits, add a `register` function and include it in `MODULES` (`rust/src/planned.rs`); `test/registers.test.ts` catches missing entries.
 
 ## Add an edit
 
-The example is `setPartFlags`, which hides and locks parts.
+Example: `setPartFlags`, which hides and locks parts.
 
 ### Rust
 
-1. **Work.** Write a function on the design. It takes the design and the checked arguments. It gives the new design and what changed. In `rust/src/model/commands.rs`:
+1. **Implementation.** Add a function on the design that accepts validated inputs and returns the updated design plus its change event. In `rust/src/model/commands.rs`:
 
    ```rust
    pub fn set_part_flags(d: &Arc<Design>, ids: &[PartId], flags: &PartFlags) -> Result<(Arc<Design>, ChangeEvent), SohError>
    ```
 
-   An edit that builds on a different edit calls that edit's function, not its struct.
+   When composing edits, call the underlying function directly rather than invoking another op struct.
 
-2. **Op.** Write a struct with the arguments as fields, and `Op` for it. `label` is the name of the undo step. `run` does the work:
+2. **Op struct.** Implement `Op` with the edit's arguments as fields. `label` sets the undo-step label and `run` executes the work:
 
    ```rust
    pub struct SetPartFlags {
@@ -48,27 +48,25 @@ The example is `setPartFlags`, which hides and locks parts.
    }
    ```
 
-   If the edit must also change the companion file, add `.recording(..)` to `Made`. If it moves corners of the hull, add `.moving(..)`.
+   Chain `.recording(..)` onto `Made` if the edit updates companion data, and `.moving(..)` if it moves hull vertices.
 
-3. **Maker.** Add a line to `register` in the same file:
+3. **Registration.** Add a factory line to `register` in the same file:
 
    ```rust
    makers.add("setPartFlags", |a, _| Ok(Arc::new(SetPartFlags { ids: a.ids(0)?, flags: a.object(1)? })));
    ```
 
-4. **Row.** Add a row to `ROWS` in `rust/src/model/op_table.rs`. It gives the arguments and how each one is checked before the op sees it:
+4. **Op table entry.** Append a row to `ROWS` in `rust/src/model/op_table.rs` declaring the argument names and validation types:
 
    ```rust
    edit("setPartFlags", &[arg("ids", Ids), arg("flags", Object)], PLAIN, "1B-2"),
    ```
 
-   Use `FOLLOWS` in place of `PLAIN` if the edit can move the points of a hull. Then the overlays on that hull follow. The last text names a group of older edits. For a new edit, use `""`.
-
-   A test in the same file holds the number of rows. Change that number.
+   Use `FOLLOWS` instead of `PLAIN` if the edit can move hull points so overlays follow it. The final string identifies a legacy edit group; pass `""` for new edits. Update the row-count assertion in the same file's test.
 
 ### TypeScript
 
-5. **Builder**, in `src/api/edits.ts`. It only makes data:
+5. **Edit builder** (`src/api/edits.ts`): return pure data describing the op:
 
    ```ts
    export function setPartFlags(ids: readonly number[], flags: { readonly hidden?: boolean; readonly locked?: boolean }): Edit {
@@ -76,23 +74,23 @@ The example is `setPartFlags`, which hides and locks parts.
    }
    ```
 
-6. **Type**, in `src/api/types/api.ts`: a field in `EDITS`. `EditOp`, the type of all the edit names, comes from it.
-7. **Names**, in `src/api/constants.ts`: a line in `EDIT_OPS`, and a line in `HULL_SHAPE_OPS` or in `NO_HULL_SHAPE_OPS`. Use `HULL_SHAPE_OPS` if the row in Rust has `FOLLOWS`.
-8. **Words**, in `src/api/tables.ts`: the arguments in `EDIT_SIGNATURES`, and the summary with the schema of each argument in `EDIT_DOCS`. The schemas of `withSymmetry` and `withLinked` there also list the names of all edits. The type checker refuses a missing entry in the first two, but not in those lists.
+6. **Type definition** (`src/api/types/api.ts`): add a property to `EDITS`. `EditOp` is derived automatically from it.
+7. **Op lists** (`src/api/constants.ts`): add the name to `EDIT_OPS` and to either `HULL_SHAPE_OPS` (if marked `FOLLOWS` in Rust) or `NO_HULL_SHAPE_OPS`.
+8. **Docs and schemas** (`src/api/tables.ts`): add the signature to `EDIT_SIGNATURES` and the summary plus argument schemas to `EDIT_DOCS`. Also add the edit name to the lists inside the `withSymmetry` and `withLinked` schemas—TypeScript catches omissions in the first two maps, not in those lists.
 
-Claude's tool is then there: `packages/tools/src/tools/edits.ts` makes one tool for each name in `EDIT_OPS`. A script also has the function.
+`packages/tools/src/tools/edits.ts` automatically generates an MCP tool for every entry in `EDIT_OPS`, and scripts gain the builder function automatically.
 
-### Test the edit
+### Tests
 
-9. Write a Rust test in the same file, below `#[cfg(test)]`. `rust/src/model/testing.rs` makes small parts and designs for this.
-10. Write a test of what a user gets, through the api, in `packages/tools/test` or `packages/app/test`.
-11. Run the tests ([Test your change](#test-your-change)).
+9. Add Rust unit tests below `#[cfg(test)]` in the same file, using `rust/src/model/testing.rs` to construct minimal parts and designs.
+10. Add end-to-end API tests in `packages/tools/test` or `packages/app/test`.
+11. Run the verification steps in [Test your change](#test-your-change).
 
 ## Add a question
 
-Add a question when TypeScript code would read many parts, faces or corners. The example is `ask.corners`, which gives the corners of a part.
+Add a question whenever TypeScript would otherwise iterate over many parts, faces, or vertices across the WASM boundary. Example: `ask.corners`, which returns a part's vertex coordinates.
 
-1. **Op**, in `rust/src/api/ops/ask.rs`. Write a struct for what is asked, name its fields in `plain!`, and write the function:
+1. **Op handler** (`rust/src/api/ops/ask.rs`): define a request struct, expose its fields with `plain!`, and write the handler:
 
    ```rust
    pub struct CornersAsk {
@@ -107,78 +105,78 @@ Add a question when TypeScript code would read many parts, faces or corners. The
    pub fn corners(a: CornersAsk) -> Result<Arc<[f64]>, SohError> { .. }
    ```
 
-   `On` is what the question is asked of: a document, a state, or a design with its companion. `plain!` makes the conversion to the wire. A field `room_id` has the name `roomId` in TypeScript.
+   `On` specifies the query target (a document, state, or design plus companion). `plain!` handles wire serialization and converts `snake_case` fields such as `room_id` to `camelCase` (`roomId`) in TypeScript.
 
-2. **Name.** Add it to `ops!` in `register` of the same file:
+2. **Registration.** Add the handler to `ops!` inside `register`:
 
    ```rust
    ops!(ops, "ask.partTable" => part_table, "ask.figures" => figures, "ask.corners" => corners);
    ```
 
-3. **Types**, in `src/api/ops.ts`: an interface with the same fields, and a line in `Ops`:
+3. **TypeScript types** (`src/api/ops.ts`): add a matching interface and an entry in `Ops`:
 
    ```ts
    'ask.corners': { ask: CornersAsk; answer: Float64Array };
    ```
 
-   Nothing compares the two sides for you. If a field is different, the core refuses the call, or the answer lacks the field.
+   The compiler does not verify field parity across Rust and TypeScript—mismatched names either trigger a core refusal or yield missing fields.
 
-4. **Function**, in `src/api/questions.ts`: a line in the interface `Questions` and a line in `questions`:
+4. **Wrapper** (`src/api/questions.ts`): add the method signature to `Questions` and its implementation to `questions`:
 
    ```ts
    corners: (on, part, faces = null) => op('ask.corners', { on, part, faces }),
    ```
 
-The page then calls `questions.corners(..)`. Give large lists as typed arrays (`Arc<[f64]>`, `Arc<[u32]>`), because they cross as one block.
+Callers can then invoke `questions.corners(..)`. Return large lists as typed arrays (`Arc<[f64]>`, `Arc<[u32]>`) so they cross the boundary in a single contiguous block.
 
-A question of the tools alone goes in `rust/src/api/ops/tools.rs` and in `packages/tools/src/questions.ts`.
-
-Do not add a new export to `src/api/index.ts` for a host. Scripts can call each export of that file, except those in `HOST_ONLY`.
+Questions used only by MCP tools go in `rust/src/api/ops/tools.rs` and `packages/tools/src/questions.ts`. Do not export host-only helpers from `src/api/index.ts`; scripts can call everything exported there except symbols listed in `HOST_ONLY`.
 
 ## Add a check
 
-The example is `no-mission-status`, a note for a ship on which only the pilot sees the time to arrival.
+Example: `no-mission-status`, a note warning that only the pilot can see time to arrival.
 
-1. **Rule.** Write a function that gives a problem or nothing. In `rust/src/checks/diagnostics_play.rs`:
+1. **Check rule** (`rust/src/checks/diagnostics_play.rs`): return `Some(Problem)` when the condition holds, or `None` otherwise:
 
    ```rust
    fn ete_note(d: &Design) -> Option<Problem> {
-       // .. nothing when a display or a console is there ..
+       // .. return None when a display or console is present ..
        Some(told("no-mission-status", Severity::Note, title, detail, fix, &[hull.id], points))
    }
    ```
 
-   A problem has an id, a severity, a title, the detail, what to do, the parts that it is about, and points to show in the view.
+   Each `Problem` carries an ID, severity, title, detail, recommended fix, affected part IDs, and viewport highlight points.
 
-2. **Call.** Call it from the function of its group. This one is in `play_diagnostics`, which `check_design` (`rust/src/checks/index.rs`) calls. The order of the calls is the order in which the user sees the problems. The checks of the game come first, in the order of the game.
-3. **Catalog.** Add a row to `IDS` in `rust/src/checks/catalogue.rs`: the id, its source, its severity, and if it blocks Finalize. A rule of the game has its cite as the source. A rule of Drydock starts with its kind, for example `play:`. Of Drydock's own checks, only `volumes-over-hull` blocks Finalize. The others are notes and warnings.
-4. **Cause.** Add the id to a family in `FAMILIES` in `rust/src/checks/causes.rs`, with what it does to the ship: `Stops`, `Breaks`, `Shows` or `Detail`. Findings of one family are one line on the Launch tab. If the check can measure how bad it is, it gives the weight itself: `told(..).weighing(Weight::Detail).by(feet)`. Then write its words in `CAUSE_WORDS` in `packages/app/src/shared/text.ts`: what is wrong, what you see in the game, and what to do.
-5. **Repair**, if there is one: a line in `repair_for` of the same file, and the repair in `rust/src/build/repairs.rs`.
-6. **Catalog in TypeScript.** Add the same row to `PROBLEM_IDS` in `src/api/tables.ts`. `test/api-constants.test.ts` compares the two. It reads the harness module, so build that one first:
+2. **Invocation.** Call the rule from its group function—here `play_diagnostics`, invoked by `check_design` (`rust/src/checks/index.rs`). Call order defines user-facing display order, with game checks listed first in the game's original order.
+3. **Catalog entry.** Add a row to `IDS` in `rust/src/checks/catalogue.rs` specifying the ID, source, severity, and whether it blocks Finalize. Game rules cite the game source; Drydock diagnostics start with a category prefix such as `play:`. Among Drydock's own checks, two block Finalize: `volumes-over-hull` and `gear-out` (landing gear with pieces or a step taken out as Mesh parts). All others are notes or warnings.
+4. **Cause grouping.** Add the ID to a family in `FAMILIES` (`rust/src/checks/causes.rs`) with an impact level: `Stops`, `Breaks`, `Shows`, or `Detail`. Related findings collapse into one Launch-tab row. When severity is measurable, attach a weight via `told(..).weighing(Weight::Detail).by(feet)`. Add the user-facing problem, in-game impact, and fix text to `CAUSE_WORDS` in `packages/app/src/shared/text.ts`.
+5. **Auto-repair (optional).** Add an entry in `repair_for` (`rust/src/checks/catalogue.rs`) and implement the repair in `rust/src/build/repairs.rs`.
+6. **TypeScript catalog.** Mirror the exact row in `PROBLEM_IDS` (`src/api/tables.ts`). `test/api-constants.test.ts` compares TypeScript against Rust via the harness WASM module, so rebuild the harness first:
 
    ```bash
    node packages/core-rs/build/local.mjs --harness
    ```
 
-   This changes `core-rs-harness.wasm` and `src/core-rs.bytes.ts`. Commit the two files with your change.
+   This updates `core-rs-harness.wasm` and `src/core-rs.bytes.ts`; commit both with your change.
 
-7. **Test.** Try the check on a design that has the problem and on one that does not have it. Then run the checks on the sample designs, and look at each one on which the new problem shows.
+7. **Verification.** Test the check against both positive and negative designs, then run it across your sample fleet and inspect every design where the new finding triggers.
 
-The `check` tool, the Launch tab and `soh check` show the new problem without more changes.
+The `check` MCP tool, Launch tab, and `soh check` pick up the new finding automatically.
 
 ## Test your change
 
-From the root of the repository:
+Run these steps from the repository root:
 
-1. Run the tests and the lint of the crate:
+1. Run Rust unit tests and clippy across all four workspace crates (without `--workspace`, Cargo checks only the default root member `drydock_core` and skips `drydock_js`, `drydock_engine`, and `drydock_preview`; add `--features harness` to cover harness-gated code as well):
 
    ```bash
-   cargo test --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked
-   cargo clippy --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked --all-targets -- -D warnings
+   cargo test --workspace --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked
+   cargo test --workspace --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked --features harness
+   cargo clippy --workspace --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked --all-targets -- -D warnings
+   cargo clippy --workspace --manifest-path packages/core-rs/rust/Cargo.toml --offline --locked --all-targets --features harness -- -D warnings
    ```
 
 2. Run `npm run typecheck`.
-3. Build [a quick module](core.md#quick-module) and set `SOH_CORE_WASM`.
-4. Run your TypeScript test. Then try the change in the app with `npm run app`.
+3. Build a [quick module](core.md#quick-module) and export `SOH_CORE_WASM`.
+4. Run your TypeScript tests, then test interactively with `npm run app`.
 
-**Limits of the harness.** The harness does not test new work. It compares the core with the core of the last release, which does not have your edit, question or check. Thus your own tests are the only proof of it. But if you change an edit that was in the last release, the harness finds the difference.
+**Harness scope.** The comparison harness validates regressions against the previous release's core, which does not contain newly added edits, questions, or checks. Your own unit and integration tests provide coverage for brand-new behavior, while the harness catches unintended changes to existing behavior.

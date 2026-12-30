@@ -1,45 +1,46 @@
 # Holes and pockets
 
-**Cut** takes a shape out of a hull: an intake, a well, a notch, a hole right through.
+**Cut** carves a shape out of a hull to create intakes, wells, notches, or through-holes.
 
-For windows, doors and ways in, use [Opening](doors-and-windows.md) and [Entrance](entrances.md) on the **Interior** tab. They cut the hull themselves and add what the game needs for people to pass.
+For windows, doors, and ship access points, use **Window** (including **Wall Window** and 3D **Canopy Window**), [Opening](doors-and-windows.md), and [Entrance](entrances.md) on the **Interior** tab instead. Those cut the hull automatically and add the metadata characters need to pass through.
 
 ## Cut with a part
 
-1. On the **Model** tab, add a shape and move it to where the hole goes. Let it stick well out of the hull.
-2. With that shape selected, **Shift**-click the hull.
-3. Click **Cut** on the tool shelf and choose a **Mode**.
+1. On the **Model** tab, add a cutter shape and position it so it extends well outside the hull.
+2. With the cutter selected, **Shift**-click the hull.
+3. Click **Cut** on the tool shelf and pick a **Mode**.
 4. Press **Enter**, or click **Apply**.
-5. Click the shape alone and delete it. It stays in the ship after the cut and fills the hole.
+5. Check **Keep cutter** before applying if you want to reuse the cutter part on another hull. **Keep cutter** is unchecked by default for **Subtract** and **Union** (removing the cutter automatically) and checked by default for **Pocket**, **Hole**, and **Intersect**—if left checked, delete the cutter afterward so it does not plug the hole.
 
 | Mode | Result |
 |---|---|
-| **Pocket** | A recess with a floor, or a notch at an edge |
-| **Hole** | An opening through to another side |
-| **Intersect** | Only what lies inside both |
-| **Union** | Both in one part. The shape is deleted by itself |
+| **Pocket** | Carves a recess with a floor, or a notch along an edge |
+| **Hole** | Punches an opening straight through to the far side |
+| **Subtract** | Removes the cutter volume directly from the hull |
+| **Intersect** | Keeps only the volume inside both shapes |
+| **Union** | Combines both into one part and removes the cutter automatically |
 
-With **Symmetry** on, the other side is cut too. **Cut** works on one part at a time, so for a hole through two hulls, cut the second before you delete the shape.
+When **Symmetry** is enabled, the opposite side is cut too. **Cut** affects one target part at a time, so if a hole spans two hull parts, keep the cutter enabled and cut the second before deleting it.
 
 ![Block with a smaller box set into its top, and the same block after cutting the pocket](../pictures/guide/holes-and-pockets.webp)
 
 ## Use a placed shape
 
-Select only the hull and click **Cut**. A **Rounded box** appears on top of it, and **Ellipse** makes it round. The center slides it along the surface, the arrow moves it in and out, and the rings tilt it. Type **Width**, **Height** and **Depth** at the right.
+Select only the hull and click **Cut** to place a **Rounded box** cutter directly on its surface (switch to **Ellipse** for a round profile). Drag the center handle to slide it along the surface, the arrow to move it in or out, and the rings to tilt it. Type **Width**, **Height**, **Depth**, and **Corner radius** (for **Rounded box**) on the right.
 
-Such a cut can be removed later, but not moved or reshaped.
+A placed cut can be removed later, but you cannot move or reshape it afterward.
 
 ## Change a cut
 
-Select the hull. Its cuts are listed at the right, under **Cuts**.
+Select the hull to see its cuts listed under **Cuts** on the right.
 
-- **Move or reshape:** click the cut's name. You are now in edit mode on the shape that made it. Press **A** to select all of it and **G** to move it, or select single faces. To move a cut sideways that lies on the middle line, turn **Symmetry** off first, or it gets wider or narrower instead. A click on the hull takes you back.
-- **Remove:** click the bin beside it.
+- **Move or reshape:** Click the cut's name to enter edit mode on the shape that created it. Press **A** to select all of it and **G** to move it, or edit single faces. Before sliding a centerline cut sideways, turn **Symmetry** off—otherwise it widens or narrows instead. Click the hull (or **Back to Part**) to return.
+- **Remove:** Click the bin icon beside the entry, or use **Clear Cuts** to remove all recorded cuts from the part.
 
-In edit mode, a click on a wall of the cut opens it as well.
+While in edit mode on the hull, clicking a wall inside a cut opens it for editing too.
 
-An imported hull gets this list once you have used **Smooth**, **Flat** or **Curved** on it, under **Shape** in edit mode. Do that before you cut. Earlier cuts can only be taken back with **Ctrl+Z**.
+Imported hulls only gain a **Cuts** list after you run **Smooth**, **Flat**, or **Curved** under **Shape** in edit mode. Do that before cutting; earlier cuts can only be reversed with **Ctrl+Z**.
 
 ## Shallow recess
 
-In a flat face you don't need a second shape. In edit mode, select the face, press **I** and drag the white dot inward. Then select the inner face, click **Push-pull** and drag the arrow into the hull.
+You do not need a second shape for a shallow recess in a flat face. In edit mode, select the face, press **I**, and drag the white dot inward. Then select the inner face, click **Push-pull**, and drag the arrow into the hull.

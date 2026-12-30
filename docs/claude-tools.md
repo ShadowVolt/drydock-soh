@@ -1,562 +1,545 @@
-# Claude tools (MCP)
+# Claude Tools (MCP)
 
-With the Claude tools, Claude or a different MCP client can work on a design in Drydock. The tools can do these tasks:
+Drydock's MCP tools let Claude or any other MCP client work directly on `.SoH` designs:
 
 - Open and save `.SoH` files.
-- Do the checks of the game, and explain each problem.
-- Make the edits that the [core library](library.md) gives.
-- Render views and read the numbers back.
+- Run design checks and explain findings.
+- Apply edits exposed by the [core library](library.md).
+- Render views and inspect measurements.
 
-Each edit is one undo step. Each reply tells which check problems the edit added or fixed. The check always includes the notes about operators in incorrect positions. For example, an operator sits at the floor, stands above the floor, faces away from the screen, or has a similar incorrect position. The list of added and fixed problems of each edit also counts these notes.
+Every edit is a single undo step, and every edit reply lists which check findings it added or cleared. Checks always include operator-placement notes (for example, an operator sitting on the floor, floating above it, or facing away from the screen), and edit diffs count those notes too.
 
-`check` first tells if the ship is ready for the game. Then it gives one line for each cause, the worst first: what stops the ship, what goes wrong in play, and what only shows. Each line has the number of its first problem, the rooms, and the repair if there is one. `explain_problem` takes the number. Findings that nobody would see in play are only counted.
+`check` starts with whether the ship is ready for the game, followed by one line per cause ordered worst-first: blockers, gameplay problems, and visual issues. Each line includes its first problem number (for `explain_problem`), affected rooms, and auto-repair name if available. Findings invisible in play are summarized as a count.
 
-With `details: true`, `check` gives each problem on its own line. It also counts the problems of the interior and names the five worst rooms, each with its first problem. `list_rooms` shows all of them.
+Pass `details: true` to `check` to print every finding on its own line, plus an interior issue count and the five worst rooms with each room's first problem. Use `list_rooms` to inspect all rooms.
 
-`check` does not list the problems that the user ignores on the Launch tab. One line tells how many there are, and `ignored: true` lists them. Claude cannot ignore a problem, but it can tell the user how.
+`check` hides findings the user ignored on the Launch tab, reporting only how many were ignored; pass `ignored: true` to view them. Claude cannot ignore findings, though it can explain how the user can.
 
 ## Tool list size
 
-A client that loads all the tools sends the full list with each request. Thus the list is short:
+Clients that eagerly load every tool definition send the full catalog on every request. To stay compact:
 
-- An input with a structure has a short form in its description. For example, `{ part: int, faces?: 'all' | int[] }` is an object with a part id and, optionally, faces.
-- A long description of an input has a shorter text in the list. The full text is in `tool_help`.
-- `tool_help` gives all the data of one tool: each limit of its inputs, and the cases that occur less frequently. It also gives the arguments of an edit for `apply_edits` and `run_script`, and the options of each texture that Drydock draws.
-- The server instructions tell one time what is true for all the tools.
+- Structured inputs use terse type syntax in descriptions (for example, `{ part: int, faces?: 'all' | int[] }`).
+- Verbose input documentation lives in `tool_help`, not inline.
+- `tool_help` returns full details for a single tool—limits, edge cases, edit schemas for `apply_edits` and `run_script`, and texture generator options.
+- Shared rules across all tools are declared once in server instructions.
 
-The list has less than 225,000 characters (approximately 50,000 tokens). A test holds this limit. It is best to use a client that does not load all the tools at the start:
+The full tool catalog has a `< 230,000`-character budget (~50,000 tokens), enforced by `packages/tools/test/listing.test.ts` (around 230k characters live). Prefer a client with deferred tool loading:
 
-- **Claude Code.** It does this by default. It loads only the names of the tools and the server instructions, and finds a tool when it is necessary. Refer to [Scale with MCP tool search](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search).
-- **Claude desktop app.** It has a setting for each conversation. With Auto, which is the default, Claude selects the connectors to load. With On demand, Claude searches for them. Refer to [Manage Claude's tool access](https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access). That page does not tell if the setting also applies to desktop extensions.
-- **Claude API.** It loads all the tools if you do not set `defer_loading`. Set it in the `default_config` of the `mcp_toolset`, and add a tool search tool. Refer to [Tool search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool).
+- **Claude Code** defers loading by default, fetching only tool names and instructions until needed. See [Scale with MCP tool search](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search).
+- **Claude Desktop** exposes per-conversation loading: **Auto** (default) picks connectors automatically, while **On demand** searches for them. See [Manage Claude's tool access](https://support.claude.com/en/articles/13730515-manage-claude-s-tool-access). (It is not confirmed whether this setting covers desktop extensions.)
+- **Claude API** loads all tools unless you set `defer_loading` in `mcp_toolset`'s `default_config` alongside a tool search tool. See [Tool search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool).
 
-Drydock does not send a small list first and add tools later. MCP has a message for this (`notifications/tools/list_changed`), but [not all clients obey it](https://github.com/anthropics/claude-code/issues/88483).
+Drydock does not dynamically advertise tools via `notifications/tools/list_changed`, because [not all clients honor it](https://github.com/anthropics/claude-code/issues/88483).
 
 ## Files
 
-`open_design` and `save_design` take a relative path from the project folder. Thus the same path always opens and saves the same file. Each other tool takes a relative path from the folder of the design's file. Examples are a picture from `render_view`, a script and a reference picture. A new design has this folder after its first save. Before that, and for a design outside the project folder, the path is from the project folder. A file to read that isn't there is looked for in the project folder. Every answer that names a file gives its full path. `get_design_summary` begins with `File:` and `Project folder:`. Which files may be read and written does not change with this: refer to [File access during a session](#file-access-during-a-session).
+`open_design` and `save_design` resolve relative paths against the project folder so the same path always targets the same file. All other tools (renders from `render_view`, scripts, reference images) resolve relative paths against the open design's folder—falling back to the project folder before a new design is saved or when the design lives outside the project folder. When reading, a missing file is also checked in the project folder. Every file-referencing reply returns absolute paths, and `get_design_summary` begins with `File:` and `Project folder:`. Access restrictions are unchanged; see [File access during a session](#file-access-during-a-session).
 
 ## Companion
 
-The companion is the data that the game has no place for: the rooms and joints that Drydock keeps track of, station-set changes, saved route probes, the list of textures with their layers, and the choice of Hull or Mesh for new shapes (refer to [Import and export](guide/import-and-export.md)). It is inside the `.SoH` file, after the data that the game reads. `open_design` reads it, and `save_design` writes it in one operation with the design. For the rules, refer to [Lost work](guide/lost-work.md).
+Drydock stores metadata the game format lacks—tracked rooms and joints, station-set overrides, saved route probes, texture layer stacks, and the default Hull/Mesh choice for new shapes (see [Import and export](guide/import-and-export.md))—in a trailing block inside the `.SoH` file after the game data. `open_design` reads it, and `save_design` writes it atomically with the design. See [Lost work](guide/lost-work.md) for safety rules.
 
-- **Ships saved outside Drydock.** The companion is not in the file. If there is a copy on the PC, the app asks the user. `open_design` then tells Claude what the copy holds, for example "12 rooms and 3 named parts", and its time. In the standalone server, Claude asks the user, then calls `open_design` with `put_notes_back: true`. In the app, the user can also click **File › Restore Notes** later. Each is one undo step.
-- **Companions from a newer Drydock.** The design opens with a warning. Drydock refuses the room, joint, station-set and probe edits. A save keeps the companion as it is.
-- **`.drydock.json` files.** An earlier Drydock wrote such a file adjacent to the design. `open_design` reads it if there is no companion in the design. `save_design` puts the data into the design and gives the file the name `.drydock.json.old`. It does the same with the file of a different design at the location of the save, so that its entries do not go into this design by part id.
-- **Unreadable `.drydock.json` files.** Drydock does not change such a file. Drydock refuses the same edits as above, until you correct or remove the file and open the design again.
+- **Ships saved outside Drydock.** Saving in another program omits the companion block. If a backup exists on disk, the desktop app prompts the user, and `open_design` reports what the backup holds (for example, "12 rooms and 3 named parts") plus its timestamp. On the standalone server, ask the user before calling `open_design` with `put_notes_back: true`; in the app, the user can also click **File › Restore Notes** later. Either action is one undo step.
+- **Companions from a newer Drydock.** Opens with a warning, refuses room, joint, station-set, and probe edits, and preserves the existing companion block unchanged on save.
+- **Legacy `.drydock.json` sidecars.** Older Drydock versions wrote a sidecar file beside the design. `open_design` reads it when no embedded block exists, and `save_design` migrates it into the `.SoH` file and renames the sidecar to `.drydock.json.old` (also renaming any unrelated sidecar at the target path so its entries cannot attach to the saved design by part ID).
+- **Unreadable `.drydock.json` files.** Left untouched on disk; Drydock refuses the same tracked edits until you fix or delete the file and reopen the design.
 
-If you save in a different folder, `save_design` also changes the paths to the prop libraries, so that the props find their libraries from the new folder.
+When saving to a new folder, `save_design` rewrites prop-library paths so placed props stay linked.
 
-The interior tools use the companion. For the rooms themselves, refer to [Rooms and crew](#rooms-and-crew).
+Interior companion tools (see [Rooms and crew](#rooms-and-crew) for room operations):
 
-- `check_crew_route` follows the crew route between two rooms, parts or points, or along a saved probe (by its name). It can test one door as locked, or a lift at one stop. It tells why the route fails.
-- `list_station_sets`, `list_routes` and `list_crew_spots` read the station sets, the saved probes and the position where each crew member stands or sits. One answer of `list_station_sets` or `list_crew_spots` lists a maximum of 20. With `offset`, Claude gets the next ones.
-- `set_station_set`, `save_route`, `delete_route` and `delete_broken_records` change the companion. Each change is one undo step.
+- `check_crew_route` traces crew pathfinding between two rooms, parts, points, or along a saved probe name. You can simulate a locked door or a lift positioned at a specific stop to diagnose failures.
+- `list_station_sets`, `list_routes`, and `list_crew_spots` inspect station sets, saved probes, and crew positions. `list_station_sets` and `list_crew_spots` return up to 20 entries per call; paginate with `offset`.
+- `set_station_set`, `save_route`, `delete_route`, and `delete_broken_records` update companion data as single undo steps.
 
-A guide gives the steps, from the references and the scale to the test in the game. The guide is available as the resource `drydock://guide` and as the prompt `start-guided-session`. The resource is an index, with one or two lines for each step. `get_guide` with the id of a step gives that step in full, so Claude reads a step only when it gets to it. The steps that give a ship or an object its surface are pages of one procedure. Refer to [Texturing](texturing.md). Claude does the steps in sequence and shows its work. Claude does not write over a file if you do not tell it to.
+A guided workflow—from references and scale through in-game testing—is exposed as the `drydock://guide` resource (a brief index) and the `start-guided-session` prompt. Call `get_guide` with a step ID to load that step in full on demand. Surface-texturing steps follow one cohesive procedure; see [Texturing](texturing.md). Claude executes steps in order, shows its progress, and never overwrites files without approval.
 
-## Edit points, edges and faces
+## Edit points, edges, and faces
 
-A face is what you click in the app: one triangle or quad, or several that are joined. The number of a face is the lowest number of the triangles and quads that are stored in it.
+A **face** matches what you click in the app: one triangle or quad, or several merged coplanar faces. Its ID is the lowest stored triangle or quad index within it.
 
-`list_faces` gives the faces of a part. For each face it gives the number, the size, the direction, the center, the number of corners and the number of holes. The largest faces come first. With `near`, the faces that are nearest to a point come first. With `facing`, it gives only the faces that look in one direction. It shows 20 faces and tells how to get the others. With `numbers`, it also gives the corner points of the faces.
+`list_faces` lists a part's faces (largest first by default; nearest to a point with `near`; filtered by normal with `facing`). It returns 20 faces per call with pagination instructions; pass `numbers` to include vertex indices.
 
-A face number in an edit tool means the full face. This is also true for the texture and UV tools. There are two exceptions:
+Face numbers passed to edit, texture, and UV tools operate on the full merged face, with two exceptions:
 
-- `set_face_attributes` paints a full joined face. But if two loose triangles only look like one quad, it paints only the triangle that you give.
-- In a script, the texture and UV edits use only the stored faces that you give. This is also true in `apply_edits` after an edit that changes the shape.
+- `set_face_attributes` paints a full merged face, but if two unjoined triangles merely look like a quad, it paints only the indexed triangle.
+- Inside scripts—and inside `apply_edits` after a geometry-changing edit—texture and UV edits address only the exact stored faces you pass.
 
-`join_faces` makes faces that touch and are flat into one face. `join_flat_faces` does this for all the flat areas of a part. The two tools do not change a triangle.
+`join_faces` merges adjacent coplanar faces into one face; `join_flat_faces` does this across all flat regions of a part (neither alters triangles).
 
-Claude can also edit the points, edges and faces of a part:
+Element-level edit tools:
 
-- `move_elements` moves them by a transform. With `uv: 'correct'`, the texture stays in its position and the points move across it. With `falloff`, the points around them move too, and less with the distance. Refer to [Hull shape](guide/hull-shape.md).
-- `slide_elements` moves points along an edge, or edges along the faces adjacent to them. Refer to [Hull shape](guide/hull-shape.md).
-- `knife_cut` cuts lines into the faces that are seen from a point or in one direction. Refer to [Hull shape](guide/hull-shape.md).
-- `merge_points` merges points at their center, at the first or the last point in the list, or each connected group at its own center.
-- `merge_by_distance` merges the points that are closer together than a given length.
-- `dissolve` removes points, edges or faces and joins the faces around them. The outline does not change.
-- `delete_elements` deletes the faces that use the given points, edges or faces. A box takes each face that is fully in it. Thus a shape that is only partly in the box stays, but it is open. The reply tells you which part is open then, and at which places. To delete a full shape, give one of its faces: `{ "seed": 6, "maxAngleDeg": 180 }`.
-- `cut_part` cuts a part with a solid. If a different part goes through the new hollow from one side to the other and fills 30% or more of it, the reply tells you which part, and how much it fills. An example is a hangar that you cut out of a hull, with an armor belt that goes through the same place. `check` tells you this also, for each cut that a part keeps a record of. The reply does not name a turret in its well, landing gear in its bay or a door in its frame.
-- `check` and `find_shape_faults` tell you which hull parts are open, and at which places. When many are open, they give the places for the first few only. `find_shape_faults` with `part` lists the open edges of one part. Drydock does not look for faults in the joins of an open part. When an edit opens a part, the reply tells you this. A later edit near that part tells you one more time.
-- `shade_faces` makes faces smooth or flat. `mark_edges` makes edges sharp or smooth. They change only the normals, and later edits keep the result. The reply counts the edges that cannot keep a mark, and tells why. Refer to [Curves and edges](guide/curves-and-edges.md).
+- `move_elements` transforms points, edges, or faces. Pass `uv: 'correct'` to slide geometry across stationary textures, and `falloff` for soft-selection distance falloff. See [Hull shape](guide/hull-shape.md).
+- `slide_elements` slides vertices along connected edges or edges along adjacent faces. See [Hull shape](guide/hull-shape.md).
+- `knife_cut` slices lines into faces visible from a viewpoint or direction. See [Hull shape](guide/hull-shape.md).
+- `merge_points` merges vertices to their centroid, first or last vertex, or per-component centroid.
+- `merge_by_distance` welds vertices closer than a specified threshold.
+- `dissolve` removes points, edges, or faces while merging surrounding faces without changing the silhouette.
+- `delete_elements` removes faces touching the specified points, edges, or faces. Box selections only remove faces fully enclosed in the box, which can leave an open shell (reported with coordinates). To remove an entire connected shell, pass one seed face: `{ "seed": 6, "maxAngleDeg": 180 }`.
+- `cut_part` performs Boolean cuts. If another part passes completely through the new cavity and fills at least 30% of it (such as an armor belt crossing a hangar cutout), the reply warns which part and percentage; `check` also reports this for every recorded cut. Turrets in wells, landing gear in bays, and doors in frames are excluded from these warnings.
+- `check` and `find_shape_faults` report open hull parts and hole locations (listing coordinates for the first few when many are open). Pass `part` to `find_shape_faults` to list all open edges of one part. Join-fault checks skip open parts. Opening a part triggers an immediate warning and repeats once on a later edit nearby.
+- `shade_faces` toggles smooth/flat shading on faces; `mark_edges` marks edges sharp or smooth. Both update normals only, survive subsequent edits, and report how many edges could not hold a mark and why. See [Curves and edges](guide/curves-and-edges.md).
 
-If live symmetry is on for a part, the edits of Claude use live symmetry, and the reply tells you this. `keep_symmetric` turns live symmetry on or off for a part, as the switch in the header of the app does. If the two halves of the part are different, Drydock refuses the call. But the call can also tell Drydock to make the part symmetric from its kept half. Then Drydock does this in the same undo step.
+When live symmetry is enabled on a part, edits apply symmetry automatically and note it in the reply. `keep_symmetric` toggles live symmetry (matching the app header switch). If the two halves differ, Drydock refuses unless you ask it to symmetrize from the kept half in the same undo step.
 
-Tools for full parts:
+Whole-part tools:
 
-- `add_part_of_type` adds a shape at a position that Claude gives, with the same builders as the Add menu. `place_kit` places a kit piece, `import_mesh` imports a file (`offset` moves it), and `copy_parts_to_point` copies parts in the design.
-- `join_parts` and `separate_parts` do Join and Separate. `extrude_edges` extrudes edges.
-- `hide_elements` hides and shows faces, as H does in edit mode.
+- `add_part_of_type` places primitives using the same builders as the **Add** menu; `add_shape` creates boxes, wedges, cylinders, cones, spheres, capsules, or tori, and `set_primitive` rebuilds an added primitive in place with its frame, cuts, and steps. `place_kit` inserts kit pieces, `import_mesh` imports meshes (`offset` translates them), and `copy_parts_to_point` duplicates parts within the design.
+- **Lofts, hull wrapping, canopy windows, and curve shapes:** `add_loft_by_corners` creates editable drawn-section lofts, `edit_loft` updates sections in place, `convert_to_loft` converts a primitive (not torus) or one-loop Mesh/Body into a loft, `remake_from_sections` rebuilds from sections or curves, `set_follows_loft` links parts to follow a loft, and `wrap_rooms_in_hull` wraps rooms in a closed, editable Form Hull. `set_line_default`, `set_shape_points`, `set_shape_lines`, and `set_shape_areas` edit parametric curve points, lines, and surface areas. `conform_to_surface` projects a part or faces onto a target surface. `make_canopy_window` turns a Hull or Mesh part into a 3D Window (optionally cutting the hull), and `set_canopy_window` edits its cutting, glass opacity, or room.
+- **Cuts, part types, and symmetry:** `list_cuts` lists recorded cuts, slices, and plates on a part by step, and `change_or_remove_cut` changes or removes a cut's cutter and rebuilds. `change_part_type` converts a part to another spacecraft-legal type in place, and `extract_face_to_part` extracts selected faces into a new part (or converts in place). `keep_on_both_sides` maintains a linked mirrored copy of a Hull or Mesh part across the centerline.
+- `join_parts` and `separate_parts` merge and split parts; `extrude_edges` extrudes edges.
+- `hide_elements` hides and shows faces (equivalent to `H` in edit mode).
 
-The 3D cursor, the pivot, the orientation and the clipboard are yours. The tools of Claude do not use them.
+The 3D cursor, pivot, orientation, and clipboard belong strictly to the user; MCP tools do not touch them.
 
-In the app, `get_selection` also gives the points, edges or faces that you selected in edit mode, in the form that the edit tools take. For more than 100 faces, 40 edges or 100 points, it gives only their count.
+In the app, `get_selection` returns active edit-mode selections formatted for edit tools. Selections larger than 100 faces, 40 edges, or 100 points return counts only unless you pass `full: true`.
+
+For undo history and reference inspection: `undo` and `redo` step backward and forward (one tool call is one step; in the app this may include user steps), `history` reports the next undo/redo labels and save state, `list_part_types` and `describe_part_type` inspect the part-type catalog, `measure_surface` casts rays for surface hits/normals/face IDs, `memory_breakdown` reports memory usage against the game's 120,000,000-byte limit, `fix_problem` applies a check finding's repair, and `check_rooms_in_hull` evaluates how rooms sit inside the hull.
 
 ## Textures and layers
 
-A texture can have layers. The game gets only the sheet, which Drydock draws from the layers. Refer to [Painted textures](guide/painted-textures.md) in the app guide. For the procedure that uses these tools, refer to [Texturing](texturing.md). Each tool in this list makes one undo step:
+Textures support non-destructive layer stacks. The game receives only the flattened sheet; see [Painted textures](guide/painted-textures.md) and the full workflow in [Texturing](texturing.md). Each tool is one undo step:
 
-- `start_texture_layers` starts the layers of a texture. The picture of the texture becomes the bottom layer, and an empty paint layer is above it. A texture of the game becomes an image of the design. Its size can change, and the note gives the two sizes.
-- `add_layer` adds a layer. The kind is `paint` (empty), `fill` (one color or a gradient), `image`, `text` or `screen` (a display). A text or a display keeps its settings, and you can change its words later. Its font is `sans`, `lcars` or a font file. For an image layer, give the PNG file as `image`, next to `layer` (not inside it). `like` copies a layer of the same texture. `at` is the position from the bottom, and 0 is the lowest. `mask` sets where the new layer shows, as in `set_layer`.
-- `set_layer` changes the name, the opacity (0 to 1), the blend, the fill, the text, the display, or the mask. It also shows or hides the layer. For a text or a display, give only the fields that change. The mask is one of these:
-  - `{ faces }`: the faces that the layer shows on.
-  - `{ rules, noise, faces }`: places that Drydock finds from the shape of the ship, in feet. Each rule has a `kind`: `outer-edge`, `inner-corner`, `height`, `facing` or `faces`. `how` tells how the rule goes with the rules before it: `both`, `either` or `not`. `noise` makes the borders of the mask rough. For example, `{ "rules": [{ "kind": "outer-edge", "within": 0.3 }], "noise": { "size": 0.5 } }` shows the layer near the outer edges. The reply tells how much of the faces the mask covers. The mask adds no shadow and no light. For more, see [Painted textures](guide/painted-textures.md).
-  - `null`: the layer shows everywhere.
-- `set_layer_image` replaces the pixels of a paint layer or an image layer with a PNG file.
-- `draw_picture` draws a picture from simple steps and puts it on a new layer, in an existing layer, or on faces (see below).
-- `move_layer` puts a layer in a different position, counted from the bottom.
-- `remove_layer` removes a layer. The only layer of a texture stays.
-- `resize_texture_layers` gives all the layers a new size, from 1 to 2048 pixels for each side, in any shape.
-- `commit_texture` draws the layers of one texture onto its sheet. `depth` and `dither` change how the sheet is stored from then on. With `depth` 32, the sheet keeps all its colors.
-- `commit_all_textures` draws all the sheets that are out of date, as **Commit** does.
+- `start_texture_layers` converts a texture into a layer stack with its current image on the bottom and an empty paint layer above. Game library textures are copied into the design as custom images (noting any size change).
+- `add_layer` adds a `paint` (empty), `fill` (solid or gradient), `image`, `text`, or `screen` (display) layer. Text and displays store editable parameters (fonts: `sans`, `lcars`, or a font file). For image layers, pass the PNG path in `image` beside `layer` (not nested inside it). Use `like` to duplicate another layer in the same texture, `at` for bottom-up stack index (`0` = bottom), and `mask` to restrict visibility.
+- `set_layer` updates name, visibility, opacity (`0`–`1`), blend mode, fill, text, display, or mask (for text/displays, send only changed fields). Masks accept:
+  - `{ faces }` — restrict to listed faces.
+  - `{ rules, noise, faces }` — procedural masks computed in feet from ship geometry. Rules take `kind` (`outer-edge`, `inner-corner`, `height`, `facing`, or `faces`) and `how` (`both`, `either`, or `not`). `noise` roughens mask edges (for example, `{ "rules": [{ "kind": "outer-edge", "within": 0.3 }], "noise": { "size": 0.5 } }`). Replies report face coverage. Masks do not bake shading or lighting; see [Painted textures](guide/painted-textures.md).
+  - `null` — show across the full layer.
+- `set_layer_image` replaces pixels on a `paint` or `image` layer from a PNG file.
+- `draw_picture` generates a procedural image from ordered steps and outputs it to a new layer, an existing layer, faces, or preview only.
+- `move_layer` reorders a layer from the bottom.
+- `remove_layer` deletes a layer (the last remaining layer cannot be removed).
+- `resize_texture_layers` resizes all layers in a texture to any dimensions between `1` and `2048` px per side.
+- `commit_texture` flattens one texture's layers onto its game sheet; `depth` and `dither` persist sheet quantization settings (`depth` `32` preserves full color).
+- `commit_all_textures` flattens all out-of-date sheets (matching **Commit**).
 
-`add_layer` and `set_layer_image` refuse a PNG file of another size than the layers. The message gives the two sizes. To use such a file, set `fit`: `resample` stretches the picture over the full layer, and `middle` puts it in the middle with its own pixels. If the picture is larger than 2048 pixels, Drydock first makes it smaller to this limit, also with `middle`. These two tools do not change the file that they read.
+`add_layer` and `set_layer_image` reject PNGs whose dimensions differ from the layer stack. Set `fit` to `resample` (stretch to fit) or `middle` (center unscaled). Images wider or taller than 2048 px are scaled down to fit first, even with `middle`. Neither tool modifies the source PNG.
 
-**Pictures from steps.** `draw_picture` draws a picture of any size, from 1 to 2048 pixels for each side. No file and no other program is necessary. Claude gives a list of steps, from the bottom to the top. Each step makes a gray from 0 to 1 over the full picture, and puts a color, or a ramp of colors, on the picture with it. These are the steps:
+**Procedural pictures.** `draw_picture` renders seamless or non-seamless images from `1` to `2048` px per side without external files. Pass an ordered list of bottom-to-top steps; each produces a `0`–`1` grayscale mask blended as a color or color ramp:
 
-| Step | Description |
+| Step | Effect |
 |---|---|
-| `fill` | the same value everywhere |
-| `gradient` | a change from one place to another, or from a middle to a rim |
-| `noise` | soft spots, thin ridges, patches, or the borders between patches. A size that is long in one direction makes streaks |
-| `lines` | lines at a constant spacing and at any angle |
-| `threads` | two sets of threads that go over and under each other |
-| `shape` | a box, an ellipse, a polygon or a path: one, some, or a grid of them |
-| `scatter` | many copies of a shape at random places, with different sizes, angles and grays |
-| `blur`, `levels`, `warp` | a change to an earlier step or to the full picture: softer edges, more or less contrast, or irregular lines |
+| `fill` | Uniform value |
+| `gradient` | Linear or radial transition |
+| `noise` | Soft clouds, thin ridges, patches, or cell borders (elongated sizes create streaks) |
+| `lines` | Evenly spaced lines at any angle |
+| `threads` | Interwoven warp/weft threads |
+| `shape` | Single, repeated, or gridded box, ellipse, polygon, or path |
+| `scatter` | Randomized copies of a shape with varied size, angle, and gray value |
+| `blur`, `levels`, `warp` | Post-processing on an earlier step or full image (softening, contrast, distortion) |
 
-A step has a blend and an opacity, as a layer does. A step can have a name. A later step can then use it as a mask.
+Steps support blend modes, opacity, and optional names so later steps can mask against them.
 
-- The picture repeats without a seam, unless `repeats` is `false`. To make this possible, Drydock can change a spacing a small quantity. The reply tells you when the change is more than 2%.
-- The lengths are in pixels. If Claude gives `px_per_ft`, they are in inches, and the details have their correct size on the ship.
-- The same steps always make the same picture.
-- With `texture`, the picture becomes a new layer. With `texture` and `layer`, it replaces the picture of that layer. With `faces`, it becomes a new texture on those faces. Without these, Drydock only draws the picture and shows it to Claude, and the design does not change.
-- Drydock refuses a list that is too much work for one call, and tells Claude what to make smaller. In the app, a large picture is drawn in its own thread, and you can continue your work.
-- The steps make no shade and no highlights. The light in the game makes them.
+- Output tiles seamlessly unless `repeats` is `false`. Drydock may adjust spacing slightly to tile cleanly (warning if adjusted by more than 2%).
+- Lengths default to pixels; pass `px_per_ft` to specify inches scaled accurately to ship geometry.
+- Output is deterministic for identical inputs.
+- Target a new layer (`texture`), an existing layer (`texture` + `layer`), a new texture on faces (`faces`), or preview only (omit targets to leave the design unchanged).
+- Overly expensive step lists are rejected with guidance on what to reduce. In the app, large generations run on a background thread so you stay productive.
+- Never bake shading or highlights—in-game lighting handles them.
 
-A change of a layer does not change the sheet until a commit or a save. But `render_view` draws the layers as a save would draw them, and it does not change the design.
+Layer edits do not update the sheet until commit or save, though `render_view` previews current layers without altering the design.
 
-**Other image programs.** `render_u_v` takes `texture`, the id of a texture, in place of `faces`. It then draws the UV layout of the full texture at its own size, with no background. With `picture: true`, the picture of the texture is below the lines. `save_png` is the name of a new PNG file for the picture. Drydock does not write over an existing file. `save_png` also works with `faces`.
+**External image editors.** `render_u_v` accepts `texture` instead of `faces` to render the full texture's UV layout at native resolution with a transparent background (set `picture: true` to include the image underneath). Pass `save_png` to write a new PNG file (refuses to overwrite existing files; also works with `faces`).
 
-**Save.** `save_design` first draws the sheets that are out of date. This makes no undo step. Then it writes the layers as PNG files in the `textures` folder. Its reply tells you:
+**Saving layers.** `save_design` flattens out-of-date sheets first (not an undo step), then exports layers as PNGs into the `textures` folder. Replies report:
 
-- which colors changed, when a sheet could not hold all the colors
-- which texture keeps its last sheet, and why
-- which layer went into a file with a new name, because Drydock cannot safely replace the old file
-- which layer could not be written. The design then still has unsaved changes.
+- Colors shifted due to palette quantization
+- Textures keeping their previous sheet and why
+- Layers saved under new filenames when overwriting the old path is unsafe
+- Layers that failed to write (leaving unsaved changes)
 
-In the app, a file saved by another program comes in by itself (see [Painted textures](guide/painted-textures.md)). The standalone server does not look for such changes while the design is open. Use `set_layer_image` with the changed file.
+The desktop app automatically reloads externally modified layer PNGs (see [Painted textures](guide/painted-textures.md)). The standalone server does not watch files—call `set_layer_image` after editing a PNG externally.
 
-**Image shape.** The size in `apply_texture` is the width of one repeat, and the height follows the shape of the image. Only the projection `facing` makes a repeat as high as it is wide, as the game does. If Claude makes the UVs for an image before it puts the image on the faces, it uses the projection `keep`. The generated textures of `paint_atlas_sheet` can have a different width and height (`sizePx` and `heightPx`), from 1 pixel.
+**Image aspect ratios.** `apply_texture` treats `size` as the width of one repeat and derives height from the image's aspect ratio (only `facing` projection forces square repeats, matching the game). To apply pre-authored UVs, use projection `keep`. Generated textures from `paint_atlas_sheet` accept separate `sizePx` and `heightPx` dimensions starting at `1` px.
 
 ## Sheets, marks and panel lines
 
-For the procedure, refer to [Trim sheets, lettering, displays and lines](texturing.md#6-trim-sheets-lettering-displays-and-lines). Each change is one undo step.
+See [Trim sheets, lettering, displays and lines](texturing.md#6-trim-sheets-lettering-displays-and-lines) for the workflow. Each mutation is one undo step.
 
-| Tool | Description |
+| Tool | Purpose |
 |---|---|
-| `list_sheets_and_marks` | Lists the textures in layers, the trim sheets, the marks, the panel lines, the design colors and your screen styles. With `texture` or `part`, it gives all the data of one. A long list shows 40 items of a kind and tells how many more there are. It changes nothing. |
-| `set_trim_sheet` | Makes a trim sheet, or changes its strips. |
-| `mark_strips` | Makes a trim sheet from a finished picture: it marks the strips and pieces of the picture. Without `strips`, it proposes them and changes nothing. |
-| `map_to_strip`, `snap_u_vs_to_strip` | Put faces on a strip, or move UV islands to a strip. Without `strip`, `map_to_strip` puts each run of faces on the strip that fits it best. |
-| `copy_to_other_side` | Copies a part to the other side. Its text and pictures are not mirrored. |
-| `add_screen`, `set_screen_style` | Make a display on faces, and a display style of your own. |
-| `design_colors` | Lists or sets the colors that have a name. With `repaint: true`, all that uses the color changes with it. |
-| `render_texture` | Shows a texture as a flat picture: its layers, or with `game: true` the sheet that the game gets. It shows a picture that is more than 1024 px at 1024 px, and gives the true size. With `size`, you set this limit, up to 2048. |
-| `add_lettering`, `set_lettering` | Put lettering or a picture on flat hull, and change it later. |
-| `place_decal`, `copy_to_decal` | Put a picture on faces as a decal, or copy an area of the hull to a decal. |
-| `make_ship_light` | Makes parts into lamps that follow the light switch of the ship. |
-| `add_panel_lines`, `edit_panel_lines` | Draw panel lines, and move or remove them. |
+| `list_sheets_and_marks` | Lists layered textures, trim sheets, marks, panel lines, named design colors, and custom screen styles (pass `texture` or `part` for full details). Long lists cap at 40 items per category and report remaining counts. Read-only. |
+| `set_trim_sheet` | Creates a trim sheet or edits its strips. |
+| `mark_strips` | Defines trim-sheet strips on an existing image. Without `strips`, proposes strips without modifying the design. |
+| `map_to_strip`, `snap_u_vs_to_strip` | Maps faces or UV islands onto strips. Without `strip`, `map_to_strip` chooses the best-fitting strip per face run. |
+| `copy_to_other_side` | Mirrors a part across the ship while keeping text and images unmirrored. |
+| `add_screen`, `set_screen_style` | Places displays on faces and defines custom display styles. |
+| `design_colors` | Lists or edits named colors. With `repaint: true`, updates everything using that color. |
+| `render_texture` | Renders a texture flat from its layers (or `game: true` for the game sheet). Caps preview output at 1024 px while reporting true dimensions (`size` overrides up to 2048 px). |
+| `add_lettering`, `set_lettering` | Places editable lettering or graphics on flat hull faces. |
+| `place_decal`, `copy_to_decal` | Applies an image decal to faces or copies a hull region onto a decal. |
+| `make_ship_light` | Converts parts into lamps controlled by the ship's light switch. |
+| `add_panel_lines`, `edit_panel_lines` | Draws, moves, or deletes panel lines. |
 
-- **Strip names.** To change a trim sheet, Claude gives the names of all the strips from top to bottom, and for each strip only the values that change. The tool removes a strip that is not in the list. If faces show that strip, `into` must tell where they go.
-- **Trim sheets from finished pictures.** A finished picture can be a trim sheet. Drydock keeps the strips with the texture and does not change the picture. If you move the edge of a strip, the faces stay where they are, unless Claude sets `refit: true`.
-- **Strip size.** With `lay: "proportions"`, the strip has one scale in the two directions, thus nothing is stretched. With `fit`, the strip is stretched across the height of the faces. This is good for flat colors and lines. With `true`, the strip has its true size. Faces that are taller than the strip are then cut only if you agree.
-- **Fonts.** Claude gives the name of a `.ttf` or `.otf` file. Drydock copies the file into the `textures` folder of the design when the design is saved, and does not write over a file. The maximum size is 8 MB.
-- **Dry run.** `add_lettering` and `add_panel_lines` take `dry_run: true`. They change nothing. `add_lettering` tells if the mark fits, the largest height that fits, and which faces have room. `add_panel_lines` tells how long each line is, or why Drydock cannot draw it.
-- **Display style.** It has no default. Claude must take it from your references or ask you.
-- **Approval.** Claude asks before it repaints all that uses a color, gives a new color to other lenses, or makes lines again that you cut by hand.
-- **Palette.** The tools that can need a free slot take `make_room`.
+- **Editing strips.** Provide all strips top-to-bottom, sending only changed fields per strip. Omitted strips are removed; if faces reference a removed strip, pass `into` to reassign them.
+- **Trim sheets from existing images.** Drydock records strip bounds on the texture without altering its image. Moving a strip edge leaves existing faces untouched unless `refit: true` is set.
+- **Strip sizing.** `lay: "proportions"` keeps uniform aspect scale (no stretching); `fit` stretches across face height (best for solid colors and stripes); `true` uses exact texel scale (taller faces clip only with user confirmation).
+- **Fonts.** Supply a `.ttf` or `.otf` path (up to 8 MB). On save, Drydock copies it into the design's `textures` folder without overwriting existing files.
+- **Dry runs.** `add_lettering` and `add_panel_lines` accept `dry_run: true` to report fit, max fitting height, eligible faces, or line lengths/errors without modifying the design.
+- **Display styles.** No default exists—derive style from user references or ask first.
+- **Approval.** Ask before globally repainting a named color, recoloring other lenses, or regenerating manually cut panel lines.
+- **Palette room.** Tools needing a free slot accept `make_room`.
 
-In `apply_edits` and in scripts, these edits have different fields. `tool_help` with the name `apply_edits` or `run_script` lists them. In a script, `api.markSpot`, `api.flatAreas`, `api.previewPanelLines`, `api.renderTexture` and `api.uvIslands` have the companion as the second argument. Give `null`, and they get the companion of the design.
+In `apply_edits` and scripts, these edits take different field names—query `tool_help` with `apply_edits` or `run_script` for details. In scripts, `api.markSpot`, `api.flatAreas`, `api.previewPanelLines`, `api.renderTexture`, and `api.uvIslands` accept companion data as their second argument (pass `null` to read the design's current companion).
 
-## Slots, finish and UVs
+## Slots, finish, and UVs
 
-- `add_texture` and `preview_texture_import` bring a picture in, with `depth` and `dither`. `apply_texture` puts a texture on faces. It takes the same two fields for a new picture, and tells Claude when Drydock makes a picture smaller to the limit of 2048 pixels.
-- `pack_palette`, `palette_report`, `replace_texture_image`, `move_palette_slot`, `merge_palette_slots`, `free_palette_slot` and `pin_palette_slot` work on the slots.
-- `paint_faces`, `set_corner_glow`, `set_effect_intensity` and `set_system_effect` do the work of the Finish group.
-- `uv_islands` and `render_u_v` show the UVs. `unwrap`, `project_u_v`, `strip_u_v`, `pack_islands` and `atlas_textures` lay them.
-- `mark_seams`, `seams_from_angle`, `clear_pending_seams` and `pin_u_vs` set what the next unwrap uses.
-- `transform_u_v`, `stitch_u_vs`, `weld_u_vs`, `align_u_vs`, `flip_u_vs` and `snap_u_vs_to_texel` move UVs. In `pack_islands`, `overlaps: 'separate'` is the switch Separate overlapping islands.
-- `set_texel_detail`, `set_own_texels` and `set_follows_hull` set the marks of faces and overlays.
+- `add_texture` and `preview_texture_import` import images with `depth` and `dither`. `apply_texture` accepts those same options for new images and reports when images shrink to the 2048 px limit.
+- `pack_palette`, `palette_report`, `replace_texture_image`, `move_palette_slot`, `merge_palette_slots`, `free_palette_slot`, and `pin_palette_slot` manage palette slots.
+- `paint_faces`, `set_corner_glow`, `set_effect_intensity`, and `set_system_effect` handle Finish properties.
+- `uv_islands` and `render_u_v` inspect UVs. `unwrap`, `project_u_v`, `strip_u_v`, `pack_islands`, and `atlas_textures` generate layouts.
+- `mark_seams`, `seams_from_angle`, `clear_pending_seams`, and `pin_u_vs` control subsequent unwraps.
+- `transform_u_v`, `stitch_u_vs`, `weld_u_vs`, `align_u_vs`, `flip_u_vs`, and `snap_u_vs_to_texel` edit UV placement. In `pack_islands`, `overlaps: 'separate'` corresponds to **Separate overlapping islands**.
+- `set_texel_detail`, `set_own_texels`, and `set_follows_hull` control per-face and overlay flags.
 
 ## Reference pictures
 
-Claude can also read and place the reference pictures:
+- `list_references` summarizes each reference plane.
+- `read_reference` displays one reference image.
+- `add_or_change_reference` adds a PNG or JPEG plane on the front, back, left, right, top, or bottom view (saving a PNG copy inside the design's `references` folder), or moves, resizes, locks, or hides an existing plane.
+- `measure_reference` measures drawings and photos by pixel: zoomed crops with rulers, edge detection along a line, or multi-station silhouettes (in feet when calibrated). Read-only.
 
-- `list_references` gives one line for each picture.
-- `read_reference` shows one picture.
-- `add_or_change_reference` adds a plane for a PNG or JPEG, on the front, back, left, right, top or bottom view. It keeps a PNG copy in the `references` folder of the design. It can also move, resize, lock or hide a plane.
-- `measure_reference` measures a drawing or a photo by the pixel. It shows a region enlarged with a ruler, or finds the edges along a line, or gives the outline at many stations. With a scale, the answers are also in feet. It changes nothing.
+Users can add references via **Add picture…** or **Add from link…**. Claude can call `add_reference_from_url` (desktop app only—the standalone server directs Claude to use the app); user approval uses the same dialog as manual links. Files inside `references` are readable.
 
-You can also add a picture with Add picture… or Add from link… in the app. Claude can use `add_reference_from_url`. Only the server of the app has this tool. You approve the links from Claude in the same list as your own links. The standalone server tells Claude to use the app. Claude can read the files in the `references` folder.
+`add_reference_from_url` blocks local-network hosts prior to making a request:
 
-`add_reference_from_url` refuses the hosts of a local network before it sends a request:
+- `localhost` and single-label hostnames without dots
+- Names ending in `.localhost`, `.local`, `.lan`, `.internal`, or `.home.arpa`
+- Loopback, private, link-local, CGNAT (`100.64.0.0/10`), unspecified (`0.0.0.0/8`, `::`), benchmarking (`198.18.0.0/15`), multicast, and reserved/broadcast (`240.0.0.0/4`) IPv4 addresses; IPv6 ULA (`fc00::/7`), link-local (`fe80::/10`), multicast (`ff00::/8`), and IPv4-mapped IPv6 addresses (including hostnames resolving to any of them)
+- Hostnames that fail DNS resolution
 
-- localhost, and names with no dot
-- names that end in `.local`, `.lan`, `.internal` or `.home.arpa`
-- loopback, private, link-local, multicast and broadcast addresses, also when a name resolves to one of them
-- a name that the filter cannot resolve.
-
-The filter makes such a download more difficult. It is not a guarantee. When you use Add from link… yourself, it accepts any https host.
+This filter raises the bar against accidental local access, though it is not a hard guarantee. Manual **Add from link…** accepts any `https` host.
 
 ## Linked copies and sketches
 
-- `duplicate_linked` makes a linked copy of a part, as Alt+D does.
-- `unlink_part` removes a linked copy from its group.
-- `list_sketches` gives one line for each sketch.
-- `set_sketch` draws, erases, hides or locks a sketch. Its reply ends with the id of the sketch.
-- `remove_sketch` removes a sketch.
+- `duplicate_linked` creates a linked copy (equivalent to `Alt+D`).
+- `unlink_part` detaches a linked copy from its group.
+- `list_sketches` lists sketches.
+- `set_sketch` draws, erases, hides, or locks a sketch (returning its ID at the end).
+- `remove_sketch` deletes a sketch.
 
 ## Doors
 
-- `make_door` does the work of [Make Door and Edit Motion](guide/doors-and-windows.md). Give it the id of a door to build that door again. `motion`, `preset`, `access`, `sides`, `helpers` and `states` are all optional.
-  - `helpers: false` leaves out the doorway void, the hull void and the walk path.
-  - `states: false` keeps each state as it is, and `states: true` builds states 1 to 10 from the motion. If you leave it out, Drydock builds them. But a door that kept its own states keeps them until Claude gives a motion or `states: true`. Drydock refuses a `motion` together with `states: false`.
-- `add_door_to_raw_rooms` cuts the wall and makes a door of 38 × 80 in, or 40 × 80 in to the outside. The minimum is 38 in wide and 2 m high.
-- `set_door_or_gear_state` puts a door in a state (0 is Closed, 10 is Open), for example before a `render_view`.
+- `make_door` mirrors **Make Door** and **Edit Motion** (see [Doors and windows](guide/doors-and-windows.md)). Pass a door ID to rebuild it. `motion`, `preset`, `access`, `sides`, `helpers`, and `states` are optional:
+  - `helpers: false` omits the doorway void, hull void, and walk path.
+  - `states: false` keeps existing states untouched; `states: true` regenerates states `1`–`10` from motion. When omitted, Drydock regenerates states unless the door preserves custom states (in which case provide `motion` or `states: true`). Passing `motion` with `states: false` is refused.
+- `add_door_to_raw_rooms` cuts the wall and inserts a `38 × 80 in` door (or `40 × 80 in` exterior). Minimum size is `38 in` wide by `2 m` high.
+- `set_door_or_gear_state` sets a door state (`0` = Closed, `10` = Open), useful before calling `render_view`.
 
 ## Turrets
 
-A turret is one part to the game. It has a gun outside and a place for a gunner inside.
+In the game, turrets are a single part containing an exterior gun and an interior gunner station.
 
-- `make_turret` makes Mesh and Hull parts into one turret. Drydock proposes the pivots, the axes and the muzzle, and picks the gun if you do not name it. With `dry_run: true`, it tells this and changes nothing. Hull parts that become a turret are not hull, thus the hull volume decreases.
-- `set_turret` with only the id gives the pieces, the points, the range, the gunner and the direction of the gun. It changes nothing. With `points`, it moves where the turret turns, tilts and fires. With `gunner`, it places the gunner and the screen. Give `gunner.on`, a point on a floor. When a person sits down there, the gun turns to the direction that the person faces. With `drop_frames: true`, it removes the firing and reloading frames. The game does not show these frames on a ship.
-- `edit_turret_piece` with `action: 'out'` gives the base or the gun as a Mesh part, to model on. With `action: 'in'`, it makes Mesh and Hull parts the base or the gun. The pivots and the muzzle stay. The first gun of a turret that had none is different: Drydock proposes its gun pivot, muzzle and direction from its shape, and removes a gunner camera that you set.
-- `check_turret_arcs` tells where the turret can shoot, against its own ship. It gives the clear share and the share that hits the ship, a maximum of 12 blocked arcs, and the parts in the way. The `state` is `flight` (gear up, doors shut), `landed` (gear down, doors open) or `stored`. The map has cells of 6 degrees, or of 2 degrees with `fine: true`. If you change the design while the finer map is made, the answer gives the map of 6 degrees and says so. It changes nothing.
-- To move only the gun outside, Claude uses `move_turret_piece` for the base and for the gun in one `apply_edits`. `transform_parts` moves the full turret: the place of the gunner and the screen go with it, but the seat and the console do not.
-- `find_hinge_line` also gives the line through the edges of a base or a gun, for an axis.
+- `make_turret` merges Mesh and Hull parts into a turret, proposing pivots, axes, and muzzle (auto-selecting the gun when omitted). Pass `dry_run: true` to preview without changing the design. Converting Hull parts removes them from hull volume.
+- `set_turret` with only `id` inspects pieces, pivots, firing range, gunner placement, and gun direction. Pass `points` to move pivots/muzzle, `gunner` (with floor point `gunner.on`) to position the gunner and screen facing the seat direction, or `drop_frames: true` to strip unused firing/reloading frames (the game does not render them on ships).
+- `edit_turret_piece` with `action: 'out'` extracts the base or gun as a Mesh part for editing; `action: 'in'` puts Mesh and Hull parts back while keeping pivots and muzzle. Adding the first gun to a gunless turret instead proposes gun pivot, muzzle, and aim direction from its geometry and clears any custom gunner camera.
+- `check_turret_arcs` reports firing clearance against the ship (`clear` vs blocked percentage, up to 12 blocked arcs, and obstructing parts). Choose `state`: `flight` (gear up, doors shut), `landed` (gear down, doors open), or `stored`. Grid resolution is `6°` (`2°` with `fine: true`; falls back to `6°` with a notice if the design changes during computation). Read-only.
+- To move only the exterior gun assembly, run `move_turret_piece` for base and gun inside a single `apply_edits`. `transform_parts` moves the entire turret including gunner position and screen, leaving seat and console behind.
+- `find_hinge_line` can also compute a base or gun hinge line along selected edges.
 
-Angles in these tools are in degrees. Turn is 0 as the turret is modeled, and positive is to the left of the gunner. Positive tilt is toward the base axis.
+All angles are in degrees: turn `0` matches the modeled pose (positive turns left of the gunner), and positive tilt tilts toward the base axis.
 
-A player can aim in all directions. Crew fire only on the side that the base axis points to. Only an energy turret can hit its own ship, and Mesh parts do not stop a shot.
+Players can aim freely in all directions; crew only fire on the hemisphere facing the base axis. Only energy turrets can strike their own ship, and Mesh parts do not block shots.
 
 ## Turrets and props
 
-- `move_turret_piece` moves, turns, scales or mirrors one piece of a turret: `'base'`, `'gun'`, `'screen'` (the gunner screen) or `'gunner'` (the gunner's place). It takes the turret's id, the piece and a matrix, as `transform_parts` does. The other pieces stay where they are. A move of the gunner screen or the gunner's place also moves the parts of the turret's set on that side. It refuses `'screen'` for a turret with no gunner screen. Each call is one undo step. Refer to [Turret pieces](library.md#functions-for-the-app) for which fields each piece holds.
-- `list_station_sets` lists a set for each turret too. The set is the parts near its gunner screen and its gunner's place.
-- `define_prop` and `place_prop` take stations and consoles, their fittings (service panels, status displays, berths, posts, game tables, item spots, lights and name plates) and turrets. `define_prop` refuses other part types and gives the reason for each. After `place_prop`, the reply has a warning for each placed part that needs something: a panel tied to nothing, a weapon bay or FTL drive with 0 m³, or a second shield or sensor station that does not count.
-- `place_prop` finds the room for a prop at its middle, and for a door prop the room on each side of the door. A side with no room keeps the library's groups, and the reply says so. The app finds the rooms in the same way.
-- A tool that brings textures can be refused because the palette has no free slot. The refusal lists what can make room, with the cost. Claude asks you first. Then it sends the same call with `make_room`.
-- `list_props` reads a library. It lists its props, and the placed props of the design with their standing.
-- `place_prop` places a prop, linked or appended, at a spot or by a matrix. `room_group` gives its room and, for a door, `back_group` gives the room behind it. `duplicate_placed_props` places the same props again, linked.
-- `define_prop` makes, changes and dissolves props in a library design.
-- `reload_library` brings linked props up to date. `relocate_library` points to a new path of the same library. `make_prop_local` cuts the link of a placed prop.
-- `list_props` names what each override of a placed part changed: shape, paint, module, crew spot, or a list of them. `revert_prop_overrides` gives all of them back.
+- `move_turret_piece` transforms one piece of a turret—`'base'`, `'gun'`, `'screen'` (gunner screen), or `'gunner'` (gunner position)—given turret ID, piece name, and a matrix (as in `transform_parts`). Other pieces stay fixed. Moving `'screen'` or `'gunner'` also moves turret-set parts on that side. `'screen'` is rejected on turrets without a gunner screen. Each call is one undo step; see [Turret pieces](library.md#functions-for-the-app).
+- `list_station_sets` includes turret sets (parts near each turret's gunner screen and gunner position).
+- `define_prop` and `place_prop` support stations, consoles, fittings (service panels, status displays, berths, posts, game tables, item spots, lights, and name plates), and turrets. `define_prop` rejects unsupported part types with explanations. `place_prop` warns when a placed part needs follow-up setup (an untied panel, a 0 m³ weapon bay or FTL drive, or an inactive duplicate shield/sensor station).
+- `place_prop` detects the target room at the prop's center (or both side rooms for doors); unmatched sides keep the library's group names with a warning. Matches app behavior.
+- Palette-full refusals list freeing options and their costs. Ask the user before retrying with `make_room`.
+- `list_props` lists library props and placed props with their link status, reporting what each override changed (shape, paint, module, crew spot, or a combination).
+- `place_prop` inserts a linked or appended prop at a point or transform matrix, using `room_group` for its room and `back_group` for the opposite side of a door. `duplicate_placed_props` duplicates placed props as linked copies.
+- `define_prop` creates, edits, and dissolves props in a library design. `set_prop_foot` sets where a prop stands on the surface beneath it.
+- `reload_library` refreshes linked props; `relocate_library` updates a library's path; `make_prop_local` unlinks a placed prop.
+- `revert_prop_overrides` restores library defaults on overridden placed props.
 
 ## Landing gear
 
-A landing gear can have pieces that turn on hinges or slide, and a piece can ride on a different piece. Refer to [Landing gear](guide/landing-gear.md).
+Landing gear supports nested hinges and sliding pieces (see [Landing gear](guide/landing-gear.md)).
 
-- `preview_gear` tells what `make_gear` will do with a set of parts: the hull volume before and after, what does not move with them, and the size.
-- `find_hinge_line` gives the line of a hinge from an edge, from two corners or from the edges round a round end.
-- `make_gear` makes Mesh and Hull parts into one gear. `set_gear_motion` changes its hinges and slides.
-- `gear_info` tells each piece and its moves, the box round it landed and flying, and whose each stored state is.
-- `take_gear_apart` gives the pieces, or one step, as Mesh parts. `put_back_gear` puts them back and can add parts.
-- `set_gear_step` lets Drydock make a step again, or leaves it without faces. `mirror_gear` makes the other side.
+- `preview_gear` previews what `make_gear` will produce from a set of parts: hull volume before/after, unmoved parts, and bounding size.
+- `find_hinge_line` computes a hinge axis from an edge, two vertices, or edges around a cylindrical end.
+- `make_gear` converts Mesh and Hull parts into a gear assembly; `set_gear_motion` updates hinges and slides.
+- `gear_info` reports pieces, motions, landed/flight bounding boxes, and ownership of each stored state.
+- `take_gear_apart` extracts pieces (or one step) as Mesh parts; `put_back_gear` reassembles them and can include additional parts.
+- `set_gear_step` regenerates a step or clears its faces; `mirror_gear` mirrors to the opposite side.
 
-`check` also lists the problems that Drydock finds from the record of a gear.
+`check` also surfaces issues detected from landing-gear metadata.
 
-## Tools for one option
+## Shorthand single-option tools
 
-Claude often reads only the name of a tool. Thus these options also have a tool with a name of their own. The tool with the option stays.
+To stay discoverable when clients only inspect tool names, several options also have dedicated shorthand tools (originals remain available):
 
-| Tool | What it does | The same as |
+| Tool | Description | Equivalent |
 |---|---|---|
-| `see_section` | Draws the ship cut at one station, with the gaps, depths and heights in feet. | `render_view` with `section` |
-| `see_join` | Draws where two parts meet, from both sides, and tells what is wrong there. | `render_view` with `join` |
-| `see_before_after` | Draws the ship before the last change and the ship now. | `render_view` with `before_after` |
-| `see_loft_sections` | Draws the profiles of a loft, with numbered points. It makes no part. | `add_section_loft` with `preview` |
-| `see_beside_reference` | Draws a reference picture and the ship beside it, at the same scale. | `read_reference` with `beside` |
-| `measure_between_parts` | Gives the gap between two parts, or how deep one is in the other. | `measure` with `apart` |
-| `unite_parts` | Joins two parts into one skin. | `cut_part` with the mode `union` |
-| `replace_loft` | Makes a loft again from new sections and keeps the part. | `add_section_loft` with `replace` |
+| `see_section` | Renders a cross-section slice with gaps, depths, and heights in feet. | `render_view` with `section` |
+| `see_join` | Renders both sides of a two-part join and diagnoses faults. | `render_view` with `join` |
+| `see_before_after` | Renders before-and-after views around the last change. | `render_view` with `before_after` |
+| `see_loft_sections` | Draws loft profiles with numbered vertices without creating geometry. | `add_section_loft` with `preview` |
+| `see_beside_reference` | Draws a reference image beside the ship at matching scale. | `read_reference` with `beside` |
+| `measure_between_parts` | Measures gap or interpenetration depth between two parts. | `measure` with `apart` |
+| `unite_parts` | Unions two parts into one shell. | `cut_part` with mode `union` |
+| `replace_loft` | Rebuilds a loft from new sections while keeping the part. | `add_section_loft` with `replace` |
 
-## Other fields
+## Other tool fields
 
-Some existing tools have more fields:
+- `measure` accepts `corner` to return the corner angle.
+- `list_parts` filters by palette slot (`material`) or slots used by another part (`like_part`).
+- `compare_with_reference` with `from_planes: true` scores the design against visible reference planes using each plane's scale.
+- `render_view` with `references: true` displays visible reference planes (listing their names in the reply).
+- `render_view` with `models: true` renders game-spawned interior furniture (a table and four chairs at each game table; a seat and screen at legacy consoles; a seat only at command consoles) that the game designer hides.
+- `render_view` with `as_user: true` and `view: 'window'` matches the active tab's display mode, **As in Game**, and ship state.
+- `render_view` with `ship_state` renders in-flight states: `rest`, `flight`, `warp`, `wormhole+`, `wormhole-`, `wormhole0`, `damaged`, or `shields`, switching surface effects, engine glow, and shield bubble (dark background so lights read clearly). Because the shield bubble spans twice the ship's size, position `camera` far back to frame it.
+- `render_view` with `damage` (`0`–`1`) displays hull damage on faces with the hull surface effect (defaults `ship_state` to `damaged`).
+- `render_view` with `alert` (`green`, `yellow`, or `red`) sets screen alert state (taking the higher of `alert` and damage-driven alert).
+- `render_view` with `save` writes a PNG to disk; pass `show: false` to save without attaching the image to Claude's response (saving tokens during batch captures). `see_section`, `see_join`, and `see_before_after` support the same fields (see [Files](#files)).
+- `see_join` with `height_ft` (`1`–`5000`) sets vertical framing for wider views (`render_view` accepts `height_ft` inside `join`).
+- `render_view` with `display` (`solid`, `wireframe`, or `face_orientation`) chooses the display mode (no X-Ray, since renders already show all parts). With `as_user: true`, hidden parts and parts outside local view are omitted.
+- `render_view` accepts a height cut in feet (incompatible with `cutaway`; refused with `view: 'window'` + `as_user` when the tab already has a cut).
+- `render_view` with `look` chooses lighting: `'preview'` (the default designer Preview), `'edit'` (matches the editing viewport; `icon_parts` picks `'drydock'` or `'game'` icons), `'flight'` (in-flight visuals), or `'form'` (one gray with camera-following light and dark bend lines for judging shape).
+- `render_view` accepts a landing gear state option (`'stored'` by default, honoring each part's state from `set_door_or_gear_state`, plus `'extended'` or `'retracted'`).
+- `render_view` with `sketches: true` draws visible sketches as lines over the design (`list_sketches` lists them).
+- `render_view` with `effects` and `effect_time` controls surface-effect state and game-clock animation time.
 
-- `measure` takes a `corner` and gives the angle at that corner.
-- `list_parts` filters by a palette slot (`material`), or by the slots of a different part (`like_part`).
-- `compare_with_reference` with `from_planes: true` compares the design with the shown reference planes and gives a score. It uses the scale of each plane.
-- `render_view` with `references: true` draws the shown pictures in the scene. Its description gives the names of these pictures.
-- `render_view` with `models: true` draws the furniture that the game adds in a ship: a table and four chairs at each game table in a room, and a seat and a screen at each old-style console. The command console has a seat only. The game's designer does not show this furniture.
-- `render_view` with `as_user: true` and `view: 'window'` draws the tab's display mode, with As in Game and its ship state.
-- `render_view` with `ship_state` shows the ship as it is during play: `rest`, `flight`, `warp`, `wormhole+`, `wormhole-`, `wormhole0`, `damaged` or `shields`. The surface effects, the light of the engines and the shield bubble change with the state. The background is dark, because these lights do not show on a light background. The shield bubble is two times as large as the ship. To see all of it, give a `camera` that is far from the ship.
-- `render_view` with `damage` (0 to 1) shows how a hull looks when it loses that part of its strength. Only faces with the hull surface effect show damage. If you do not give a `ship_state`, the state is `damaged`.
-- `render_view` with `alert` (`green`, `yellow` or `red`) sets what the screens of the ship show. Large damage also causes an alert. The screens show the higher alert of the two.
-
-- `render_view` with `save` also writes the picture to a PNG file. With `show: false`, Drydock only saves the picture and does not send it to Claude. Use this for a set of pictures that are for you: each picture that Claude gets costs tokens. `see_section`, `see_join` and `see_before_after` have the same fields. Refer to [Files](#files) for where a relative path goes.
-- `see_join` with `height_ft` (1 to 5000) draws a join in pictures that many feet high, for a wider look. `render_view` takes the same field in `join`.
-- `render_view` with `display` (`solid`, `wireframe` or `face_orientation`) sets the display mode. There is no X-Ray, because a render already shows each part. With `as_user: true`, it leaves out hidden parts and the parts outside your local view.
-- `render_view` with a cut height in feet cuts the ship, as the height cut does. Do not use it with `cutaway`. With `view: 'window'` and `as_user`, Drydock refuses it while your tab has a cut.
-- `render_view` with `look: 'edit'` draws the ship as the view does. `icon_parts` (`drydock` or `game`) selects the icons. The look `preview` shows the pictures of the ship in flight.
-- `render_view` with `effects` and `effect_time` selects the state of the surface effects and the moment on the clock of the game.
-
-The fields `models`, `ship_state`, `damage` and `alert` have no effect with `look: 'edit'`. The description tells you when this occurs. Drydock does not draw the smoke of a ship with large damage.
+`models`, `ship_state`, `damage`, and `alert` have no effect when `look` is `'edit'` or `'form'` (noted in the reply). Heavy-damage smoke is not rendered.
 
 ## Things and groups
 
-Claude's tools know the same things as the View (refer to [Symmetry and copies](guide/symmetry-and-copies.md)).
+MCP tools share the viewport's assembly model (see [Symmetry and copies](guide/symmetry-and-copies.md)):
 
-- `list_assemblies` gives your groups, the hulls with their panel lines, and the stations, consoles and turrets with their sets. It counts the game's own parts, and lists them with `game: true`.
-- `list_parts`, `get_part` and `get_selection` tell what a part is a piece of, and its group.
-- `delete_part` and `copy_parts_to_point` also take what belongs to a part, and the reply says which parts. With `alone: true`, they take only the parts that you name.
-- `name_part` gives a part a name. `hide_or_lock_parts` hides, shows, locks and unlocks parts with the flags of the game.
-- `group_parts`, `set_group` and `ungroup` make, change and remove groups.
+- `list_assemblies` lists custom groups, hulls with panel lines, and stations, consoles, and turrets with their sets. Game-owned parts are counted and listed with `game: true`.
+- `list_parts`, `get_part`, and `get_selection` report what each part belongs to and its group.
+- `delete_part` and `copy_parts_to_point` include attached belongings (listing affected parts); pass `alone: true` to target only the named parts.
+- `name_part` renames a part; `hide_or_lock_parts` sets game visibility and lock flags; `set_part_group` sets or clears a part's game group name.
+- `group_parts`, `set_group`, and `ungroup` manage custom groups.
 
-`transform_parts` moves the parts that it gets. Panel lines follow their hull. To move a station with its set, give the ids of all the set.
+`transform_parts` transforms the parts you pass. Panel lines automatically follow their hull; to move a station together with its set, pass all IDs in the set.
 
 ## Rooms and crew
 
-These tools do the work of the [Interior](guide/rooms.md) tab. Claude uses the names of rooms, as you do. Each change is one undo step.
+These tools back the [Interior](guide/rooms.md) tab. Every mutation is one undo step, and dimensions are in feet. Call `tool_help` on any tool for full input constraints.
 
-**Names.**
+**Naming:**
 
-- **Room:** its name. If two rooms have the same name, use `#81`: the room that part 81 is in. The refusal gives these numbers.
-- **Joint** (a door, an opening, a window, a lift, stairs or an entrance): its key, for example `link-4`, or its two rooms, for example `Galley - Hall`. `list_rooms` with a room gives the keys, with the place and the size of each joint. For a lift, it gives each stop in the form that `set_lift` takes.
+- **Room:** by name. When multiple rooms share a name, use `#81` (the room containing part 81); refusals display those IDs.
+- **Joint** (door, opening, window, lift, stairs, or entrance): by key (such as `link-4`) or paired rooms (such as `Galley - Hall`). `list_rooms` with a room returns joint keys, positions, sizes, and lift stops formatted for `set_lift`.
 
-Lengths are in feet. `tool_help` with the name of a tool gives all its inputs with their limits.
-
-| Work | Tools |
+| Category | Tools |
 |---|---|
-| Look | `list_rooms` lists the rooms, those with problems first. With a room, it gives all about that room: size, joints, sides, uses, cost and what is wrong. `preview_room` looks at the space round a place inside the ship and tells what room it would make. |
-| Make and change a room | `add_room`, `add_room_from_hull` (the whole inside of a hull part), `set_room_shape` (a different outline or height, or a scale), `resize_room` (moves one side), `set_room` (name, walls, light, gravity, crew use, storage, note, the inner walls of a room from a hull part), `move_rooms`, `split_room`, `merge_rooms`, `delete_room` |
-| Platforms and edges | `add_platform` (a floor with its own gravity, by size, by corners or as a whole floor), `set_room` with `gravity_height`, `set_room_edges` (holds people at edges, or leaves the edges open) |
-| Shape a room by hand | `pull_room_wall` pulls a wall, an edge, a floor, the rim of an opening or the end of a hallway, as you do with the mouse. `convert_room_to_shape` makes the shape of a room one that the hull tools can change. |
-| Copy a room | `duplicate_rooms`, `array_rooms` (a row, also along a wall, or a ring). Linked copies follow each other. `duplicate_rooms` with `unlink: true` ends that. |
-| Walkable space | `fit_walked_space` fits it to a modeled room, and tells how good the fit is. |
-| Correct a problem | `fix_room` does the one thing that corrects a problem of a room. `list_rooms` with the room tells which. |
-| Rooms made outside Drydock | `take_over_room` |
-| Joints | `join_rooms` (a door, an opening, a window or a corridor), `add_corridor` (along a path), `set_room_joint` (the place, the size, with or without a door), `delete_room_joint`, `rejoin_rooms` |
-| Floors at different heights | `add_steps` (stairs, a ladder or a ramp), `add_lift`, `set_lift` |
-| Entrances and bays | `add_entrance` marks an entrance or builds it. `try_ship_in_room` tells if a ship, a box or a vehicle fits. |
-| People | `add_station_or_berth` (a station, screen, seat, berth, post, launcher, runway or parking spot), `attach_to_object`, `set_collision` (how people meet an object), `generate_walk_paths`, `check_crew_route`, `set_firing_point` (where a bay fires from) |
+| Inspect | `list_rooms` (problem rooms first; pass a room for full geometry, joints, sides, uses, cost, and issues) and `preview_room` (inspects an interior space and previews the room it would create). |
+| Create & edit | `add_room`, `add_room_from_hull` (entire inside of a hull part), `set_room_shape` (new outline, height, or scale), `resize_room` (moves one side), `set_room` (name, walls, light, gravity, crew use, storage, note, inner walls of a hull room), `move_rooms`, `split_room`, `merge_rooms`, `group_rooms` (keeps rooms together as one named group across reshapes), `delete_room`. |
+| Ownership & inner walls | `detach_room_part` (marks a managed child part Custom while keeping its room lighting group), `set_part_room` (reassigns eligible parts to a room or exterior), `sync_room_groups` (aligns every part in a room to one game group, preserving mod tags), `regenerate_inner_walls` (copies a room's inner wall mesh from its linked or enclosing closed Hull part). |
+| Platforms & edges | `add_platform` (floor with independent gravity by size, corners, or full floor), `set_room` with `gravity_height`, `set_room_edges` (barrier edges vs open edges). |
+| Reshape | `pull_room_wall` (pulls a wall, edge, floor, opening rim, or hallway end like the mouse), `convert_room_to_shape` (converts room geometry for hull tools). |
+| Duplicate | `duplicate_rooms`, `array_rooms` (row, along a wall, or ring). Copies stay linked until `duplicate_rooms` is called with `unlink: true`. |
+| Walkable space | `fit_walked_space` (fits walkable voids to a modeled room with fit score). |
+| Repair | `fix_room` (applies the single fix for a room issue; `list_rooms` names it). |
+| External rooms | `take_over_room`. |
+| Joints | `join_rooms` (door, opening, window, or corridor), `add_corridor` (along a path), `set_room_joint` (move, resize, toggle door), `delete_room_joint`, `rejoin_rooms`. |
+| Elevation changes | `add_steps` (stairs, ladder, or ramp), `add_lift`, `set_lift`. |
+| Entrances & bays | `add_entrance` (marks or builds an entrance), `try_ship_in_room` (tests whether a ship, box, or vehicle fits). |
+| Crew | `add_station_or_berth` (station, screen, seat, berth, post, launcher, runway, or parking spot), `attach_to_object`, `set_collision` (collision style), `generate_walk_paths`, `check_crew_route`, `set_firing_point` (bay firing origin). |
 
-**Platforms.** A platform is a room. All the room tools take its name, and `list_rooms` shows it below its room. Its edges are open until Claude holds them. The rim of an opening to space is open too, and it is not an edge: `set_room_joint` with `hold: true` keeps people from going over it.
+**Platforms.** Every platform is treated as a room by room tools and appears nested beneath its parent room in `list_rooms`. Its edges remain open until held. Open-to-space rims are not edges—use `set_room_joint` with `hold: true` to keep walkers from stepping over them.
 
-**Turned rooms.** `list_rooms` with a room gives its corners in the axes of the room. If the room is not square to the ship, the first line tells how far it is turned, where its front points and the directions of its axes in the ship.
+**Rotated rooms.** `list_rooms` displays corners in the room's local axes. For rotated rooms, the first line reports rotation angle, facing direction, and ship-space axis vectors.
 
-**Answers.** The answer of a change gives the result by name, the numbers of the new parts, the notes, the joints that came apart or joined again, and the new and corrected problems. An answer has a maximum of approximately 1,500 characters, also for a ship with 400 rooms. The last line then tells how many lines are left out and how to get them. `list_rooms` with `all: true` gives everything.
+**Response size.** Mutation replies summarize changes by name, new part IDs, notes, detached or rejoined joints, and added/cleared findings, capped around 1,500 characters even on 400-room ships (noting omitted lines and how to fetch them). Pass `all: true` to `list_rooms` for full output.
 
-**Pulls.** `pull_room_wall` names a thing by its key, for example `p1.2` for a wall. `list_rooms` with the room gives the keys. As an alternative, Claude gives a place on the thing. The answer tells what Drydock made of the pull, and what else it could be. Claude can then undo the pull, and send it again with `as`.
+**Pulls.** `pull_room_wall` targets an element by key (such as `p1.2` for a wall, listed by `list_rooms`) or by a point on it. Replies explain how Drydock interpreted the pull and any alternate interpretations so you can undo and resend with `as`.
 
-**Doors.** No tool adds a door that you did not ask for. A corridor opens into its rooms.
+**Doors.** No tool adds a door unless explicitly requested; corridors open directly into connected rooms.
 
-**Outside openings.** In `join_rooms` and `set_room_joint`, `outer` gives the shape of an opening or a window at the hull. If you change the shape of the hull, Drydock makes the hole and the shaft again.
+**Exterior openings.** In `join_rooms` and `set_room_joint`, `outer` defines the hull opening or window shape. Reshaping the hull regenerates the cutout and shaft automatically.
 
-**Open bays.** `join_rooms` with `to: "outside"` and `by: "opening"` opens a room to space, in a floor, a ceiling or a wall. `shape` gives the outline, and `hold: true` keeps people from going over the rim.
+**Open bays.** `join_rooms` with `to: "outside"` and `by: "opening"` opens a room wall, floor, or ceiling to space (`shape` defines the outline; `hold: true` guards the rim).
 
-**Dry run.** `move_rooms`, `pull_room_wall` and `fit_walked_space` take `try: true`. They then tell what would occur, and change nothing. `try_ship_in_room` never changes the design.
+**Dry runs.** `move_rooms`, `pull_room_wall`, and `fit_walked_space` accept `try: true` to preview outcomes without editing. `try_ship_in_room` is always read-only.
 
-**Required settings.** `add_room` must have the walls (plain or none) and the light. If you did not say them, Claude must ask you. With `own_pictures: false`, the plain floor and ceiling show the texture of the walls and use no slots of their own (also in `add_corridor` and `set_room`). With `flat_color: true`, the plain walls, floor and ceiling have one flat color and no texture. The plain ceiling of a new room glows, because the game's room light does not reach a ceiling. `set_room` with `ceiling_glow` changes this, also in an older room. Give the shape in one way: a size, an outline with a height, parts that are there, or a place inside the ship.
+**Required settings.** `add_room` requires explicit `walls` (`plain` or `none`) and `light`—ask the user if unspecified. Set `own_pictures: false` to reuse wall textures for floor and ceiling without spending extra palette slots (also works in `add_corridor` and `set_room`). Set `flat_color: true` for untextured solid colors. Plain ceilings on new rooms emit light automatically because room lights do not reach ceilings; toggle this on new or existing rooms via `set_room` with `ceiling_glow`. Specify shape using exactly one of: size, outline + height, existing parts, or an interior point.
 
-**Rooms from existing spaces.** `preview_room` with a place about 3 ft above a floor tells the size of the space, the hull round it and the places where it is open. `add_room` with `inside` and the same place makes the room. In a closed hull, the inner faces of the hull are the walls. With `line: true`, the room gets a copy of these faces as its own. The walls must be `none`, because the space has walls.
+**Rooms from existing spaces.** Call `preview_room` at a point ~3 ft above a floor to inspect space bounds, surrounding hull, and leaks. Call `add_room` with `inside` and the same point to create the room. Inside a closed hull, inner hull faces form the walls (pass `line: true` to clone those faces onto the room); `walls` must be `none`.
 
 ### Crew walk
 
-`walk_crew` runs the ship as [Preview](guide/preview.md) does, with a person at each berth, and changes nothing. You give the time on the ship in seconds, from 30 to 600. Without a time, it is 180. The walk stops before that time when each person is at a station or stays in one location. It also stops after 30 s of real time, or when you change the design. The answer then tells how far the walk got. You can edit and save while it runs.
+`walk_crew` simulates crew movement as in [Preview](guide/preview.md) with one person at each berth, without modifying the design. Pass simulated time in seconds (`30`–`600`; default `180`). Simulation stops early when everyone reaches a station or stalls, after `30 s` of wall time, or when the design changes—reporting how far it progressed. You can keep editing and saving while it runs.
 
-The answer tells how many officers, crew and troops got to a station, and what the passengers did. It gives each trouble one time, with the persons, the part and the place. It does not give each step, thus the answer is short.
+Replies report how many officers, crew, and troops reached stations, what passengers did, and each unique obstacle once (with affected people, part, and location) rather than a step-by-step log.
 
-The walk always uses these conditions: the ship is on the ground with its power off, all bodies are the default human, and you are aboard as the commander.
+Simulation conditions are fixed: ship landed on the ground, power off, default human bodies, and player aboard as commander.
 
 ### Room contents
 
-- `place_on` puts things on a floor, a wall, a ceiling or another thing.
-- `arrange_in_room` makes a row or a ring of copies, mirrors things across a room, lines them up or spaces them. One call is one undo step.
-- `room_cost` tells what each room takes of the game's memory limit, the largest first.
-- `save_room_to_library` keeps rooms as a saved room of a prop library. The open design must be the library. For the rooms of a ship, Claude saves the ship, opens the library, and gives the ship file as `from`. Then `save_design` writes the library. No tool makes a library: you make it one time for each project, with File › Prop Library › Open Prop Library in the app.
-- `place_saved_room` places a saved room in a ship, mirrored with `mirror: true`. `list_props` lists saved rooms with the props.
+- `place_on` sets items on a floor, wall, ceiling, or other object.
+- `arrange_in_room` arrays copies in a row or ring, mirrors across a room, aligns, or distributes items as one undo step.
+- `room_cost` reports each room's share of the game memory limit, largest first.
+- `save_room_to_library` saves rooms into the open prop library. To save rooms from a ship, save the ship, open the library, pass the ship path as `from`, and call `save_design`. No tool creates a prop library—create one once per project via **File › Prop Library › Open Prop Library**.
+- `place_saved_room` inserts a saved room into a ship (pass `mirror: true` to mirror it). `list_props` lists both props and saved rooms.
 
-Claude reads the note of a room and your words before it puts something in it, and uses your props first. It does not fill a room from its name.
+Claude reads the room's note and user instructions before furnishing and prefers existing props rather than filling a room solely from its name.
 
 ### Room light
 
-- `bake_room_light` writes the light of lamps and panels into the glow of a room's corners. Claude gives rooms by name, or parts.
-- `clear_baked_light` takes this light off.
-- `fix_dim_room` lists what can keep a Dim room bright: windows that glow and seats in bright light (not the seat of a transporter station, because its operator serves only people in the same room area). It changes nothing until Claude gives the keys to make or to remove.
+- `bake_room_light` bakes lamp and panel illumination into room corner glow (target rooms by name or parts).
+- `clear_baked_light` removes baked glow.
+- `fix_dim_room` lists sources keeping a Dim room bright—glowing windows and seats in bright areas (excluding transporter operators, who only serve people in the same room area). It makes no changes until you pass the keys to add or remove.
 
-Refer to [Light and gravity](guide/light-and-gravity.md).
+See [Light and gravity](guide/light-and-gravity.md).
 
-### Rooms made outside Drydock
+## Rooms made outside Drydock
 
-`list_rooms` marks such a room as "found". Claude can read it, but the tools that change a room refuse it:
+`list_rooms` labels rooms built outside Drydock as **found**. They remain readable, but mutating tools refuse them with:
 
 > Galley was made outside Drydock, and Drydock doesn't keep track of it yet. Ask the user whether it may: its parts stay as they are. With a yes, call take_over_room, then this again.
 
-- Claude must ask you first. After your yes, `take_over_room` takes the room, and its parts do not change. With `all: true`, it takes all the found rooms.
-- `try_ship_in_room`, `fit_walked_space` with `try: true`, and `check_crew_route` also operate on a found room.
-- `generate_walk_paths` leaves found rooms out, and names them. If all the rooms of the ship are found, it refuses.
+- Ask the user first. On approval, `take_over_room` begins tracking the room without altering its parts (pass `all: true` to take over all found rooms).
+- `try_ship_in_room`, `fit_walked_space` with `try: true`, and `check_crew_route` also work on found rooms.
+- `generate_walk_paths` skips found rooms (listing them) and refuses if every room is found.
 
-After `take_over_room`, the parts of the room are yours, and Drydock does not make them again by itself. Thus:
+After `take_over_room`, Drydock does not regenerate the room's parts automatically:
 
-- `resize_room`, `split_room` and `merge_rooms` operate if Drydock can read an outline from the walked space. They refuse a room that has no outline. Use a scale in `set_room_shape`, or change the model.
-- `resize_room`, `set_room_shape` with an outline or a height, and `add_corridor` on a corridor that is there leave the walked space of the ship as it was, and the answer tells you. With `replace_walked: true`, Drydock makes the walked space again to fit the room. Claude must ask you before it uses this, and the setting in Preferences › Rooms does not change this. `fix_room` can then make the walked space again, or give the room the size of its walked space.
-- `split_room` divides the walked space. The model of the walls stays whole.
-- `delete_room` must have `parts`. With `true`, the parts of the room go. With `false`, Drydock only stops keeping track of the room, and its own parts stay. `contents: true` also deletes what stands in the room. Claude must ask you which one you want.
+- `resize_room`, `split_room`, and `merge_rooms` require a readable outline from the walkable space; otherwise use a scale in `set_room_shape` or edit the mesh directly.
+- `resize_room`, `set_room_shape` (outline or height), and `add_corridor` (on an existing corridor) leave walkable space untouched and note it. Pass `replace_walked: true` to regenerate walkable space to fit—always ask the user first, regardless of **Preferences › Rooms**. `fix_room` can then regenerate walkable space or resize the room to match it.
+- `split_room` splits the walkable space while keeping the wall geometry intact.
+- `delete_room` requires explicit `parts`: `true` removes the room's parts, while `false` only stops tracking the room and leaves its parts behind. Pass `contents: true` to also delete items inside. Ask the user which option they want.
 
-A room that is the inside of the hull does not move. Move the hull.
+Rooms derived from a hull's interior cannot be moved—move the hull instead.
 
 ### Room tool refusals
 
-A refusal tells the reason and ends with "Nothing was changed." If a name is not correct, the refusal gives the nearest names. If Drydock could not read the companion when it opened the design, all changes to rooms and joints are refused, because Drydock cannot save them. Open the design in the Drydock that wrote the companion, or correct or remove the old `.drydock.json` file.
+Refusals explain the reason and end with `"Nothing was changed."` Misspelled names suggest the closest matches. If the companion block could not be read on open, all room and joint edits are refused because they cannot be saved—open the design in the Drydock version that wrote it, or fix/remove the legacy `.drydock.json` file.
 
 ## Systems, Finalize and the game library
 
-These tools work on the volumes, the modules and the ship report, as the [Systems](guide/volumes-and-modules.md) tab does:
+These tools manage volumes, modules, and ship reports matching the [Systems](guide/volumes-and-modules.md) tab:
 
-- `systems_report` gives the ship report of the game, with the lines as the game writes them. It uses the chosen quality of the design, or a quality that you give for this answer only. It also gives Min Quality, which Finalize uses, and the checks that Min Quality refuses when the chosen quality passes them. It changes nothing.
-- `set_parts_quality` sets the chosen quality, from 1 to 255. Drydock keeps it in the companion. Min Quality does not change. To set Min Quality, use `set_design_properties`.
-- `set_volumes` sets one or more volumes in the given sequence, by the rule of the dialog of the game. Over the hull volume, the other systems give volume: first the framework, then a share from each of the others. Under the hull volume, the framework gets the spare volume. The reply tells you what moved. With `rebalance: false`, Drydock stores the values as given, and refuses a sum over the hull volume. It refuses all values when the hull volume is not measured.
-- `fit_volumes` fits the volumes to the hull volume measured now, by the same rule.
-- `list_modules` lists the modules for one of the six design slots, or, with `part`, the modules for one station, console or turret. It gives the report lines that change with each module. It changes nothing.
-- `swap_module` puts a different module in one of the six design slots, or, with `part`, in one station, console or turret. Give the module by its name or its id. The reply gives the report lines that change, and the check problems that start or stop. With `dry_run: true`, it changes nothing. For a second shield or sensor station, the reply says that the ship uses the first one's module, so the swap changes nothing yet.
-  - With `part`, only the module changes. The shape, the place, the effect, the operator and the ties of the part stay the same. One call swaps one part. To swap two parts in one undo step, as the Module row of the app does, give `apply_edits` one `setPartModule(id, cid)` edit for each part.
-  - `swap_module` refuses a part that has no module to choose (a helm, navigator, command or power relay station), a turret that an older version of the game saved, and a module of a different system. For a module of a different system, the refusal lists the modules that fit. Each refusal ends with "Nothing was changed."
-  - A new FTL drive starts with 0 m³, and the reply has a warning about it. Give it volume with `set_volumes`.
-- `set_station_pads` sets the pads of a transporter station: how many, or the place of each on the floor.
-- `list_crew_roles` says who crews the ship: whether it can fly itself, whether an officer can run its orders, a row for each station, console and turret, the bays that crew can reach, the transporter and what it needs, the berths, the life support and the doors. It names the station that a missing flight job needs. It uses the chosen quality, runs the checks to find the stations that crew cannot reach, and changes nothing. Crew reach a station from a berth near it, along a clear straight line from a berth, or along the walk paths. Refer to [Stations and crew](guide/stations-and-crew.md).
-- `hull_volume` gives the hull volume of the game, and tells you which of the three estimates decides it.
+- `systems_report` returns the game's ship report at the design's chosen quality (or a temporary override quality), plus **Min Quality** (used by Finalize) and any checks that fail at Min Quality despite passing at chosen quality. Read-only.
+- `set_parts_quality` sets chosen quality (`1`–`255`) in the companion block without changing Min Quality (use `set_design_properties` for Min Quality).
+- `set_volumes` assigns one or more volumes in order using the game dialog's rules: exceeding hull volume pulls first from framework and then proportionally from other systems; spare volume returns to framework. Replies report what shifted. Pass `rebalance: false` to store exact values (refusing sums over hull volume). Refused when hull volume is unmeasured.
+- `fit_volumes` fits volumes to current measured hull volume using the same rules.
+- `list_modules` lists modules for one of the six design slots (`cnc`, `hull`, `lifeSupport`, `maneuverDrive`, `powerPlant`, `capacitor`) or station/turret system categories (`shield`, `ftl`, `weapon`, `weaponBay`, `turret`, `transporter`, `sensor`, `medic`) via `slot`, or for a single station, console, or turret via `part`—along with report lines that change per module. Catalog queries by `slot` work even without an open design. Read-only.
+- `swap_module` replaces a module in one of the six design slots (or a single station, console, or turret via `part`) by name or ID, returning changed report lines and added/cleared findings (`dry_run: true` previews). Swapping a second shield or sensor station notes that the first station still governs the ship.
+  - With `part`, only the module changes (shape, placement, effect, operator, and ties remain intact). One call updates one part; to swap two parts in one undo step (like the app's **Module** row), send one `setPartModule(id, cid)` edit per part to `apply_edits`.
+  - Refuses parts with no selectable module (helm, navigator, command, power relay), legacy turrets, and incompatible modules (listing valid alternatives). Every refusal ends with `"Nothing was changed."`
+  - New FTL drives start at `0 m³` with a warning; assign volume using `set_volumes`.
+- `set_station_pads` sets transporter pad count or individual pad floor coordinates.
+- `list_crew_roles` reports crew readiness: autopilot capability, officer readiness, per-station/console/turret rows, crewed bays, transporter requirements, berths, life support, and doors. Names the station required for any missing flight role. Evaluates at chosen quality and runs checks for unreachable stations (reached via nearby berth, clear line of sight from a berth, or walk paths). Read-only. See [Stations and crew](guide/stations-and-crew.md).
+- `hull_volume` returns game hull volume and identifies which of the three estimates governs it.
 
-Each edit is one undo step.
+Each mutation is one undo step.
 
-**Finalize.** `suggest_hull_volume` tells what Finalize can do to increase the hull volume, and changes nothing. It gives the offset (less than one meter on each axis) and what the offset gains. `finalize_design` makes the final copy and writes it as `Name.final.SoH` next to the design file. It never changes the design. Refer to [Finalize](guide/finalize.md) for the steps.
+**Finalize.** `suggest_hull_volume` previews how Finalize can increase hull volume without altering the design, reporting the best offset (< 1 m per axis) and volume gain. `finalize_design` builds and writes `Name.final.SoH` next to the design without modifying the design itself (see [Finalize](guide/finalize.md)).
 
-`finalize_design` refuses, and writes nothing, in these conditions:
+`finalize_design` refuses and writes nothing when:
 
-- The design has no file, or it has unsaved changes. Save it first.
-- The design is a final copy.
-- A check refuses Finalize, on the design or on the copy. The reply lists the problems and the step that caused them. Volumes over the hull volume are one of these problems: use `fit_volumes` or `set_volumes` first.
-- The call gives `accept`. Finalize adds no boxes inside the hull: they do not work in the game.
+- The design is unsaved or has unsaved changes (save first).
+- The design is already a final copy.
+- Any Finalize-blocking check fails on the design or copy (replies list the findings and step). Volumes exceeding hull volume block Finalize—run `fit_volumes` or `set_volumes` first.
+- The call passes `accept`. Finalize never adds interior filler boxes because they do not work in game.
 
-In the app, `finalize_design` opens Finalize in the Launch column and does the pass there. Your own questions show in the tab: to save the design first, to replace a final copy that changed outside Drydock, and to write a copy near the size limit of the game. On the standalone server, `finalize_design` keeps a `.final.SoH` file that this session did not write, or that changed since. To write over it, give `replace: true`.
+In the desktop app, `finalize_design` opens Finalize in the Launch column and prompts the user as needed (saving first, overwriting externally changed final copies, or saving near the game size limit). On the standalone server, existing `.final.SoH` files not written or changed by this session are preserved unless `replace: true` is passed.
 
-**Game library.** Only the server of the app has these four tools. They need the library hook, on Windows. Refer to [Finalize](guide/finalize.md).
+**Game library.** These four tools are available only in the desktop app and are Windows-only via the library hook / `drydock-client` under **Play with Mods** (see [Finalize](guide/finalize.md)):
 
-- `save_to_library` opens Finalize at its library stage. If the design changed after its final copy was made, Finalize runs first. Nothing goes to the game until you click Save to library there, and then confirm in the window of the game.
-- `list_library` gives your library, one design on each line. If the Library panel has a list already, it uses that list and sends nothing. If not, it sends one request, as Refresh does.
-- `open_from_library` and `media_save` open the Library panel and ask you to click the button. You select the design or the media in the window of the game.
+- `save_to_library` opens Finalize at its library stage (running Finalize first if the design changed since its last final copy). Nothing uploads until the user clicks **Save to library** and confirms inside the game window.
+- `list_library` lists designs in the library (one per line), reusing the Library panel's cached list or refreshing once if empty.
+- `open_from_library` and `media_save` open the Library panel and prompt the user to click the button and choose a design or media item inside the game window.
 
-Each reply tells Claude what the game said, or that you closed the box or said no.
+Replies report the game's response or indicate whether the user canceled or declined.
 
 ## Active tab
 
-Claude works on the shown tab of the window that you used last. A call that runs completes on the tab where it started, also if you change the tab. The next call goes to the tab that is shown then. Each answer starts with the name of its design.
+Claude targets the active tab of the most recently focused Drydock window. An in-flight call finishes on the tab where it started even if you switch tabs; subsequent calls target the newly active tab. Every reply begins with the design name.
 
-- `open_design` opens a new tab. If a tab has the file already, Drydock shows that tab and brings its window to the front. This is also true for a recovery copy that a different tab holds. That window is then the one used last.
-- `new_design` makes a new tab.
-- If the window has no tab, `new_design` and `open_design` make one there. `open_design` refuses a file outside the project folder of the window. Each other tool answers that no design is open. Claude does not go to a different window.
-- If you close a tab while a call waits on it, the call gets the answer that the tab closed.
-- A question for a tab that is not shown, for example Save As or the box of `request_file_access`, first shows that tab. The approval of links for reference pictures does not do this. It puts a dot on the tab, until you answer.
+- `open_design` opens a new tab (or brings an existing tab—including one holding a recovery copy—to the front and focuses its window).
+- `new_design` opens a new blank tab.
+- When a window has no tabs, `new_design` and `open_design` create one there. `open_design` rejects files outside that window's project folder. Read-only reference/catalog tools (`get_guide`, `tool_help`, `list_part_types`, `describe_part_type`, and catalog `list_modules` without `part`) still work with no tab open; all other tools report no design is open without jumping to another window.
+- Closing a tab mid-call returns a tab-closed error.
+- Prompts targeting a background tab (such as Save As or `request_file_access`) bring that tab to the front first. Reference-link approvals leave a notification dot on the tab instead.
 
 ## Connect Claude Code to the app
 
-Claude Code can work on the design in the Drydock window that you used last. Claude Code sees your selection and your current view. Its edits go into the same undo history as your edits.
+Claude Code can drive the design open in your most recently used Drydock window—seeing your selection, viewport, and sharing your undo history.
 
-This connection is off until you select Help › Connect AI Assistant…. This command turns the connection on. Drydock keeps this setting for the next start. A small dialog box shows "Claude Code can connect to Drydock now." and the next step.
+The connection starts turned off until you open **Help › Connect AI Assistant…**. Turning it on persists across restarts and opens a dialog showing `"Claude Code can connect to Drydock now."` with next steps.
 
-**Claude pane:** this is the quickest way, if you have Claude Code. Press Ctrl+` in Drydock, and Claude runs in the same window. You do not have to install or copy anything else. Refer to [Claude pane](claude-pane.md). The other ways are for the Claude desktop app and for a terminal of your own.
+**AI Assistant pane.** Open **Help › AI Assistant** (or press ``Ctrl+` ``) to run **Claude Code** or **Google Antigravity** directly inside Drydock with zero extra setup (see [AI Assistant pane](claude-pane.md)). The options below are for Claude Desktop or an external terminal.
 
-All the connection methods run the same small launcher. The launcher comes with the app. All the connection methods give the server the name `drydock`.
+All connection methods run the same bundled launcher and register the server under the name `drydock`.
 
-**Claude desktop app on Windows:** the dialog box tells you to install the Drydock extension one time. To install the extension:
+**Claude Desktop on Windows.** Install the Drydock extension once:
 
-1. In the Claude app, select Settings › Extensions › Advanced settings › Install Extension…. In newer versions, select Settings › Desktop app › Extensions › Manage.
-2. Select the file `Drydock.mcpb`. The **Show Extension File** button shows this file in its folder. You can also drag the file into the Claude window.
-3. Quit the Claude app. Also quit it from the tray icon.
-4. Open the Claude app again. The Claude app then loads the extension.
+1. Open **Settings › Extensions › Advanced settings › Install Extension…** (in newer versions, **Settings › Desktop app › Extensions › Manage**).
+2. Select `Drydock.mcpb` (click **Show Extension File** to locate it, or drag it directly into Claude's window).
+3. Quit Claude completely, including from the system tray.
+4. Relaunch Claude to load the extension.
 
-The desktop app runs the extension with its own Node. Thus the extension works with a packaged Drydock and with a Drydock built from a checkout. The build puts the file in `packages/app/dist/mcpb`. `dist:win` copies the file to `packages/app/release`, next to the Windows packages.
+Claude Desktop executes the extension using its bundled Node.js runtime, so it works with both packaged apps and checkout builds. Builds output to `packages/app/dist/mcpb`, and `dist:win` copies `Drydock.mcpb` into `packages/app/release` alongside the Windows installers.
 
-**Linux:** there is no official Claude desktop app. Thus the dialog box gives the command for Claude Code in a terminal, with a Copy command button. The command is a `claude mcp add` command. To connect:
+**Linux.** Because there is no official Claude Desktop app on Linux, **Help › Connect AI Assistant…** shows the **Install Antigravity Plugin** / **Update Antigravity Plugin** / **Remove Antigravity Plugin** button alongside a `claude mcp add` command with a **Copy command** button. Run the command once in a terminal for Claude Code.
 
-1. Select Copy command.
-2. Run the command one time in a terminal.
+**Connection test.** Open a ship in Drydock and ask: *"What design is open in Drydock?"* Claude should reply with your ship's name.
 
-**Connection test:** open your ship in Drydock and ask Claude: "What design is open in Drydock?" Claude gives the name of your ship.
+**Other ways to connect…** shows the `claude mcp add` command again plus the universal `drydock` MCP JSON entry (with `NODE_OPTIONS` cleared for Antigravity compatibility) and a **Copy MCP JSON** button. Paste it inside the `mcpServers` object of `.mcp.json` or Antigravity's MCP config (or save it as the whole file if none exists). The entry embeds absolute installation paths—re-copy it if you move Drydock.
 
-**Other ways to connect…** is a button in the dialog box. It shows the `claude mcp add` command again, with Copy command. It also shows the universal `drydock` MCP JSON entry (with `NODE_OPTIONS` cleared for Antigravity compatibility), with Copy MCP JSON. To use the entry:
+**Google Antigravity.** Select **Install Antigravity Plugin** (or **Update Antigravity Plugin** / **Remove Antigravity Plugin**) in **Help › Connect AI Assistant…**, or **Install Plugin** / **Update Plugin** / **Remove Plugin** under **Edit › Preferences… › AI Assistant**. This writes a toggleable plugin directory at `~/.gemini/config/plugins/drydock/` (manifest, MCP config, logo, plus `server/` on Linux AppImages) without modifying `~/.gemini/config/config.json`. Packaged builds invoke the launcher through Drydock's own executable with `ELECTRON_RUN_AS_NODE: "1"` and `NODE_OPTIONS: ""`.
 
-1. Select Copy MCP JSON.
-2. Put the entry inside the `mcpServers` object of Claude's `.mcp.json` or Antigravity's MCP config file.
-3. If the file does not exist yet, save the entry as the full file.
+Choose the right server for your workflow:
 
-The entry contains the paths of this installation. If you move Drydock, copy the entry again.
+- Use `drydock` while Drydock is open to edit the design inside the app window (307 unique tools, adding `start_drydock`, `get_selection`, and the 4 game library tools).
+- Use `drydock-files` (see [Standalone server](#standalone-server)) to work on design files without opening the app (301 unique tools: the file and core tools plus `request_file_access`, omitting `get_selection`, the 4 game library tools, and `start_drydock`, and refusing `add_reference_from_url`).
 
-**Google Antigravity:** select **Install Antigravity Plugin** (or **Update Antigravity Plugin** / **Remove Antigravity Plugin**) in **Help › Connect AI Assistant…** or **Edit › Preferences… › AI Assistant**. This writes a toggleable plugin directory at `~/.gemini/config/plugins/drydock/` (manifest, MCP config, logo, plus `server/` on Linux AppImages) and never modifies `~/.gemini/config/config.json`. On packaged builds it runs the launcher using Drydock's own executable with `ELECTRON_RUN_AS_NODE: "1"` and `NODE_OPTIONS: ""`.
+Because the names differ, both can be registered side-by-side without shadowing each other—but enable only one per session.
 
-Which server to use:
-
-- While Drydock is open, use this server, `drydock`. Then Claude works on the design in the Drydock window.
-- The standalone server, `drydock-files`, works on design files without the app. Refer to [Standalone server](#standalone-server).
-
-The two servers have different names. Thus you can add the two servers, and one server does not hide the other. But give each session only the server that it needs, because the two servers have the same tools. Do not add the two servers to one Claude Code session.
-
-The launcher starts if Drydock runs or not. The launcher continues to run for all of the Claude session. While Drydock is closed, or while the connection is off, Claude can still see the tools. Then each call tells Claude to start Drydock and turn on the connection. After you do this, the next call works. You do not have to reconnect in Claude Code.
+The launcher starts whether or not Drydock is running and stays alive for the session. If Drydock is closed or the connection is off, tools remain visible and prompt Claude to ask you to launch Drydock and enable the connection; once enabled, subsequent calls succeed without reconnecting.
 
 ### Start Drydock from Claude
 
-Claude can also open Drydock with the `start_drydock` tool of the launcher. This tool works only after you start Drydock manually on this computer. Each manual start keeps a record in your settings folder. The record contains the location of the app. It also contains a fingerprint (SHA-256) of each file that holds code of the app:
+The launcher exposes its own `start_drydock` tool, which works only after you launch Drydock manually at least once on that machine. Each manual start writes a record to your settings folder containing the app location and SHA-256 fingerprints of its executable code files:
 
-- The program file.
-- `resources/app.asar`. From a checkout, `dist/main/main.js`.
-- The two worker scripts, the `.wasm` file of the script sandbox and the `.wasm` file of the core, next to the file in the previous item.
+- The executable binary
+- `resources/app.asar` (or `dist/main/main.js` from a checkout)
+- The two worker scripts, script-sandbox `.wasm`, and core `.wasm` alongside it
 
-The tool starts the recorded app, never a path from Claude. Then the tool waits for the app to connect. If one of these files changed after the record, also because of an update, the tool does not start the app. The tool starts the app again only after you start Drydock manually one more time. From a checkout, the tool starts Electron with the current build of the checkout. Thus, after a new build, start Drydock manually one time.
+`start_drydock` launches only the recorded executable—never a path supplied by Claude—and waits for the app to connect. If any recorded file changed (for example, after an update), it refuses to launch until you start Drydock manually again. In a checkout, it launches Electron against the current build, so launch manually once after rebuilding.
 
-The build of Drydock writes fingerprints of the worker files and the two `.wasm` files into Drydock. When Drydock starts, it compares the files with these fingerprints. Drydock does not run if one of them changed.
+The build also embeds fingerprints of the worker files and both `.wasm` files inside Drydock; Drydock refuses to start if any of them were modified.
 
 ### Turn off the connection
 
-To turn off the connection, do one of these steps:
+Disable the connection via either:
 
-- In the same dialog box, select Turn off.
-- Clear **Claude Code connection** in Edit › Preferences….
+- **Turn off** in the **Help › Connect AI Assistant…** dialog
+- Clearing **Allow AI assistants to connect** in **Edit › Preferences… › AI Assistant**
 
-While the connection is off, nothing listens.
+While turned off, no socket or pipe listens.
 
 ### Connection security
 
-Only your own account on this computer can connect. The app listens on a local socket (a named pipe on Windows), not on a network port. A client must first prove that it has a token. The token is in your settings folder.
+Only your local OS account can connect. The app listens on a local IPC socket (a named pipe on Windows), never a network port, and clients must prove possession of a token stored in the settings folder.
 
-The token itself never goes across the connection. The launcher sends a new random value with an HMAC keyed by the token. The app answers with its own HMAC, under a different label, over that value and a new value of its own. If a program takes the name of the pipe after a crash, it cannot make that answer from the data that the launcher sent. The launcher also skips an endpoint if the app process of that endpoint has stopped.
+The token itself never crosses the wire: the launcher sends a random nonce plus an HMAC keyed by the token, and the app replies with an HMAC under a separate domain label over that nonce and its own fresh nonce. A process hijacking the pipe name after a crash cannot forge the response, and the launcher skips endpoints whose owning app process has exited.
 
 ## Standalone server
 
-Which server to use:
+Use `drydock-files` to operate on `.SoH` files without running the desktop app. (To drive the open desktop app, use `drydock`; see [Connect Claude Code to the app](#connect-claude-code-to-the-app).) `drydock-files` exposes 301 unique tools (omitting `get_selection`, the 4 game library tools, and `start_drydock`, and refusing `add_reference_from_url`), compared with 307 unique tools on `drydock`; enable only one per session.
 
-- For design files without the app, use this standalone server, `drydock-files`.
-- While Drydock is open, use the server of the app, `drydock`. Then Claude works on the design in the Drydock window. To connect it, select Help › Connect AI Assistant…. Refer to [Connect Claude Code](#connect-claude-code-to-the-app).
+The server lives in `packages/mcp` as TypeScript source executed via `tsx` from a checkout after `npm install` (no standalone package is built yet).
 
-The two servers have different names. Thus you can add the two servers, and one server does not hide the other. But give each session only the server that it needs, because the two servers have the same tools.
-
-The server is in `packages/mcp`. Its source files are TypeScript, and tsx runs them. Thus the server works from a checkout, after `npm install`. At this time, there is no built package for the server.
-
-To add the server to Claude Code:
-
-1. Run this command. Use the full path to your checkout.
+Register it with Claude Code (using the full path to your checkout):
 
 ```bash
 claude mcp add drydock-files -- node <path to checkout>/packages/mcp/bin/drydock-mcp.mjs --root <your ship project folder>
 ```
 
-The server runs the tools in its own Node process. The design is in the memory of the core, which has a limit of 4 GB on each computer. You cannot make this limit larger: the option `--max-old-space-size` of Node changes only the memory of JavaScript. When a design takes 3.5 GB of the memory, the core refuses an edit that makes the design larger, and the design does not change. A model file that needs too much memory is also refused.
-The import of a model takes 0.6 to 0.9 KB of memory for each triangle at its height. It takes the most when the triangles do not share their corners. In a test on 2026-12-22, a model with 3,600,000 triangles went in. Before it builds anything, Drydock counts the triangles and compares them with the memory that is left, at 1,000 bytes for each triangle. If they do not fit, it refuses the file and tells you how many triangles it can build in one import. Then decrease the number of triangles, or import the model in pieces.
+`drydock-files` runs a single core instance in its Node.js process. WASM linear memory is capped at 4 GB per machine—Node's `--max-old-space-size` only raises the JavaScript heap. When a design hits 3.5 GB inside the core, edits that expand it are refused safely without modifying the design. Oversized mesh imports are likewise refused.
 
-To add the server to Claude Desktop:
+Importing a mesh peaks at roughly `0.6`–`0.9 KB` per triangle (highest when vertices are unshared; a 3,600,000-triangle mesh succeeded in testing on 2026-12-22). Before building geometry, Drydock estimates remaining memory at `1,000` bytes per triangle and refuses imports that won't fit, reporting how many triangles can be imported at once—decimate or split large imports into pieces.
 
-1. Put this text in `claude_desktop_config.json`:
+Add it to Claude Desktop via `claude_desktop_config.json`:
 
 ```json
 {
@@ -573,144 +556,140 @@ To add the server to Claude Desktop:
 }
 ```
 
-To run the same server from the checkout:
+Or run it directly from a checkout:
 
-1. Run `npm start -w @drydock-soh/mcp -- --root <full path to folder>`. Use a full path in this command. npm runs the server from `packages/mcp`, thus npm looks for a relative folder in that package.
-2. Start the `start-guided-session` prompt in your client.
+```bash
+npm start -w @drydock-soh/mcp -- --root <full path to folder>
+```
 
-The server options:
+Always pass an absolute path because `npm` runs inside `packages/mcp`. Once running, launch the `start-guided-session` prompt in your client.
 
-- `--root <folder>` is necessary. Drydock reads and writes designs, meshes and images only in that folder.
-- `--allow <file>` opens one file outside the folder. It opens only that file, and no other file next to it. For a design (`.SoH`), it also opens the file in which an earlier Drydock kept the companion. This file has the same name, with `.drydock.json` in place of `.SoH`. If it is a link, the option does not open it. To open more files, repeat the option. Use this option to give a reference image or a design from a different location, without a copy into the folder.
-- Only the person who starts the server sets these options, on the command line or in the configuration of the client. Drydock refuses a path outside the folder, with a message that tells you this.
+Server flags:
 
-### Save over a changed file
+- `--root <folder>` (required) — confines reads and writes of designs, meshes, and images to this folder.
+- `--allow <file>` — permits access to one specific file outside `--root` (repeat for multiple files), without exposing neighboring files. For a `.SoH` design, also allows its legacy `.drydock.json` sidecar if it is not a symlink.
+- Only the user launching the server configures these flags via CLI or client config; paths outside `--root` are rejected.
 
-The standalone server keeps a hash of the design file when it opens or saves the design. Before `save_design` writes over that file, it reads the file again. If a different program changed the file, `save_design` refuses, writes nothing, and tells you. To write over the changes, call it again with `replace_changed: true`, or give a different path. If the file cannot be read, for example when a different program locks it, `save_design` also refuses and gives the reason. A file that is not there is not a change: the save writes it again. In the app, Drydock asks you in the tab instead.
+### Overwriting changed files
 
-The design can have more than one file of its own: the file it was opened from, and each file it was saved to since then. `save_design` writes over these files without a question, if no other program changed them. It treats every other file that is already there as a changed file.
+`drydock-files` hashes each design file on open and save. Before `save_design` overwrites a file, it re-reads it and refuses with a message if another program modified it—pass `replace_changed: true` or choose a different path to proceed. Locked or unreadable files are also refused with the reason. A missing file is treated as safe to recreate. (In the desktop app, Drydock prompts in the active tab instead.)
 
-With `copy: true`, `save_design` writes a copy to the path. The design keeps its own file, and its changes stay unsaved.
+Every file the open design was opened from or saved to in the current session is tracked as its own; all other pre-existing paths are treated as changed files.
 
-In the app, each box that a tool of Claude opens starts with the line "Claude is asking". If you do not answer in 20 seconds, Drydock tells Claude which question waits. The save continues when you answer.
+Pass `copy: true` to `save_design` to write a copy while keeping the active file path and unsaved state unchanged.
 
-If Drydock cannot get the notes of the ship ready (names, rooms, paint layers, joined faces, prop links), `save_design` writes nothing and gives the reason. Claude must then tell you what the file would not have. If you agree, Claude calls it again with `without_notes: true`, and the ship is saved without its notes. The open design keeps them and has unsaved changes. Drydock keeps a copy on this PC of the notes that were in the file. A save over notes that the open design does not come from also keeps such a copy first. If Drydock cannot make the copy, `save_design` refuses and writes nothing. In the app, Claude uses the same argument, and Drydock does not show its question.
+In the app, MCP confirmation dialogs begin with `"Claude is asking"`. If unanswered after 20 seconds, Drydock tells Claude which prompt is waiting; saving resumes once you answer.
 
-`save_design` also writes the hull volume measured now into the file. This makes no undo step. It refuses a path that ends in `.final.SoH`, because only `finalize_design` writes final copies.
+If Drydock cannot prepare the ship's companion notes (names, rooms, paint layers, joined faces, prop links), `save_design` writes nothing and reports why. Explain what would be omitted; with user approval, retry with `without_notes: true` to save without notes while keeping them (and unsaved state) open in memory. Before overwriting notes not originating from the open design, Drydock backs them up locally—and refuses to save if the backup fails. In the app, passing `without_notes: true` skips the confirmation dialog.
+
+`save_design` also records current measured hull volume (not an undo step). It refuses paths ending in `.final.SoH` because only `finalize_design` writes final copies.
 
 ### File access during a session
 
-Claude can also ask for access to a file during a session, with the `request_file_access` tool. Drydock then shows a confirmation prompt in your client. The prompt shows the full path of the file and the reason from Claude.
+Claude can request access to a single file outside `--root` using `request_file_access`. The client displays a confirmation dialog showing the full path and reason:
 
-- If you accept, the tools can read and write that one file until the server stops. For a design, the tools can also use the `.drydock.json` file of an earlier Drydock, if it is not a link.
-- If you decline, close the prompt, or do not answer it in 10 minutes, the file stays closed. Drydock does not ask about that file again until the server starts again.
-- After three refusals, Drydock does not ask about any file.
+- Approving grants read/write access to that single file until the server exits (plus its legacy `.drydock.json` sidecar for designs, if not a symlink).
+- Declining, closing, or timing out after 10 minutes keeps the file closed and prevents re-asking for that path until restart.
+- After three refusals, no further requests are allowed for the session.
 
-Drydock shows only one prompt at a time. Until the server starts again, Drydock shows a maximum of 10 prompts in total. If the path goes through a link to a different location, Drydock does not open the file, also after a yes. The reason is that the prompt did not show the location of the link target. Claude can ask, but Claude cannot answer the prompt for you.
+Only one prompt displays at a time (up to 10 prompts per session). Symlinks targeting another location are refused even after approval because the prompt did not show the target path. Claude cannot answer the prompt for you.
 
-The prompt protects you only if your client shows it. If a client or a hook accepts prompts automatically, it also gives access to these files. Drydock refuses network paths and folders before it asks you. The prompt needs a client with support for MCP elicitation. If the client does not have this support, Drydock refuses the request. Then use `--allow` to open the file.
+Protection relies on your client actually showing the prompt—auto-approval hooks bypass it. Network paths and folders are rejected before prompting. Because this uses MCP elicitation, clients without elicitation support reject requests; use `--allow` instead.
 
 ### Paths on Windows
 
-On Windows, be careful with paths.
+In PowerShell, quote paths containing spaces and keep `--` before `node`:
 
-To add the server in PowerShell:
+```powershell
+claude mcp add drydock-files -- node "D:\Drydock\drydock checkout\packages\mcp\bin\drydock-mcp.mjs" --root "D:\Drydock\my-ship"
+```
 
-1. Put quotes around each path with a space.
-2. Keep the `--` before the node command.
-3. Run the command. For example:
+In `claude_desktop_config.json`, escape backslashes (or use forward slashes) and do not wrap paths containing spaces in extra quotes:
 
-  ```powershell
-  claude mcp add drydock-files -- node "D:\Drydock\drydock checkout\packages\mcp\bin\drydock-mcp.mjs" --root "D:\Drydock\my-ship"
-  ```
-
-To write the paths in the Claude Desktop JSON:
-
-1. Write each backslash two times. One backslash starts an escape in JSON. Forward slashes also work.
-2. Do not put more quotes around a path with spaces. Each path is already one string. For example:
-
-  ```json
-  {
-    "mcpServers": {
-      "drydock-files": {
-        "command": "node",
-        "args": [
-          "D:\\Drydock\\drydock checkout\\packages\\mcp\\bin\\drydock-mcp.mjs",
-          "--root", "D:\\Drydock\\my-ship"
-        ]
-      }
+```json
+{
+  "mcpServers": {
+    "drydock-files": {
+      "command": "node",
+      "args": [
+        "D:\\Drydock\\drydock checkout\\packages\\mcp\\bin\\drydock-mcp.mjs",
+        "--root", "D:\\Drydock\\my-ship"
+      ]
     }
   }
-  ```
+}
+```
 
 ## Scripts
 
-If a job needs many tool calls, Claude can run a short JavaScript program on the design with `run_script`. The program runs in a QuickJS sandbox, compiled to WebAssembly. The sandbox has no access to the file system, the network or processes. The program gets to the design only through the curated `api`. `tool_help` with the name `run_script` lists its functions and tables. All the edits of the program are one undo step. If the script throws an error or gets to a limit, the design and its undo history do not change.
+For multi-step workflows, `run_script` executes a short JavaScript program inside a QuickJS WebAssembly sandbox with zero filesystem, network, or process access. Scripts interact with the design exclusively through the curated `api` (inspect functions and tables via `tool_help` with `run_script`). All edits commit as one undo step; if a script throws or hits a limit, neither the design nor undo history changes.
 
-A script can be kept in a file in the project folder. Thus Claude can change one number and run it again, and it does not send the whole script:
+You can store scripts inside the project folder for easy parameter tweaking:
 
-- `file` names the script, in place of `code`. Drydock reads the file. The script cannot read files.
-- `values` gives plain data that the script reads as `values`, for example `{ "length": 120 }`.
-- `helpers` names files that run first. The script can use their functions.
+- `file` — path to the script (replaces `code`). Drydock reads the file; the script itself cannot.
+- `values` — plain JSON data exposed as `values`.
+- `helpers` — helper files run first whose functions remain available.
 
-An error names the file and the line in it. A file has a maximum size of 1 MB, and one run takes a maximum of 16 helper files.
+Errors report the exact file and line number. File size is capped at 1 MB, and a single run accepts up to 16 helper files.
 
-An edit in a script gives back the numbers of the parts that it made: `const { id } = api.addShape(shape)`. If it made several parts, `made` has all their numbers. `gone` has the numbers of the parts that it took away. In `apply_edits`, `as` gives a name to the parts that an edit makes, and `"$name"` is their number in the arguments of the later edits: `{ "op": "addShape", "args": [...], "as": "pod" }`, then `{ "op": "joinParts", "args": [4, ["$pod"]] }`. If the edit made several parts, `"$pod.1"` is the first one, and `"$pod"` in a list is all of them.
+Edits inside a script return created part IDs (`const { id } = api.addShape(shape)`, or `made` for multiple parts, and `gone` for removed parts). In `apply_edits`, `as` names created parts so subsequent edits can reference `"$name"` (or `"$name.1"` for the first of several, and `"$name"` in a list for all of them).
 
-A new part gets the lowest free number. This can be the number of a part that an earlier edit took away. The answer gives the number of each part that the step made, changed or took away, and it tells you when a number was given out again.
+New parts reuse the lowest available ID, including IDs freed earlier in the same script. Replies report created, modified, and removed IDs and note any reused IDs.
 
-A script names a part with `api.setPartName(id, name)`, and `apply_edits` with the edit `setPartName`. If a script gives a name that a part cannot have, the answer tells you this, and the other work of the script stays. `api.listParts(design)` lists the parts. A script finds a part by its name with `api.partsNamed(design, name)`. The number of a part can change when a ship is built again, but the name stays with a part that `replace` changes. An answer that tells of new parts gives the name of each named part with its number.
+Rename parts with `api.setPartName(id, name)` (or `setPartName` in `apply_edits`). Invalid names emit a warning without aborting other work. List parts with `api.listParts(design)` and look up by name with `api.partsNamed(design, name)`. Part names survive `replace` rebuilds even if IDs change, and replies displaying new parts include their names.
 
-A tool that makes one edit has a function of the same name in scripts, for example `unite_parts` and `api.uniteParts(id, with)`. `tool_help` tells how a script calls a tool's function if its arguments are different, and it also takes the names of script functions. Some functions cannot work in a script, for example `api.makeProp`. The answer then names the tool to use, and the other work of the script stays.
+Single-edit tools map to matching script functions (for example, `unite_parts` → `api.uniteParts(id, with)`). `tool_help` accepts script function names and documents any argument differences. Calls unsupported in scripts (such as `api.makeProp`) emit a note naming the proper tool without aborting the script.
 
-While a script runs, `design` includes the data in the companion: names, links, live symmetry, overlay settings, textures, layers and placed props. Thus the script reads and measures the result that it will make. `api.applyEdit` and `api.applyEdits` also use this data, and the design that they give keeps its own copy of it. Other designs from the api have no companion data. `api.stationSets` and the other functions that can take the companion get it if you do not give one.
+Inside scripts, `design` includes companion data (names, links, live symmetry, overlay settings, textures, layers, and placed props). `api.applyEdit` and `api.applyEdits` preserve and clone that companion data; other API-returned designs omit it. Helpers such as `api.stationSets` read the current companion when omitted.
 
-The script reads the design when it gives `design` to an api function. The edits after one read and before the next read are a group. The host builds a group one time: at the next read, or at the end of the script. Then live symmetry and linked copies follow all the edits of the group. The undo step uses the same groups. If the script calls `api.editWithSymmetry` itself, automatic live symmetry is off for that group of edits. Drydock rebuilds only the parts that the call names. Linked copies still follow.
+Scripts evaluate `design` lazily in batches: edits made between two reads form a group that builds once on the next read or at script end, applying live symmetry and linked copies across the whole group (and matching undo-step grouping). Calling `api.editWithSymmetry` explicitly disables automatic live symmetry for that group while keeping linked copies active.
 
-A face number in a script is the number of a stored face of the part as the script last read it. Stored faces with the same `group` are one face to you. This is also true for parts with live symmetry and for linked copies. An edit that adds, cuts or removes faces can change these numbers. After such an edit, read the part again before you use a number.
+Face numbers inside a script identify stored faces as of the last read (faces sharing a `group` form one user-facing face, including under live symmetry and linked copies). After geometry-changing edits, re-read the part before reusing face numbers.
 
-If an edit is refused, it gives an error immediately, and the script can continue without that edit. The build of a group can also be refused, for example if live symmetry makes a sliver at the seam. Then the read gives the error, and the host makes no edits of that group. The message tells you which edits they are. The warnings in the answer show the message again.
+Refused edits throw immediately so scripts can catch and handle them. Group rebuild failures (such as live symmetry producing a seam sliver) fail on the next read, discard the entire group, name the affected edits, and repeat in warnings.
 
-A read after each edit is slow on a large part with live symmetry, because the host builds the part again each time. If possible, find the faces for many edits with one read.
+Frequent reads on large parts with live symmetry are slow because each read rebuilds the part—batch edits before reading whenever possible.
 
-All the edits of a script are one list. The shape part of each edit uses the companion data from the start of the script. For example, one edit sets an overlay to `never`, and a later edit in the same script moves the hull. The overlay still moves with the hull. A read between the two edits does not change this. To use the new setting, move the hull in a second call. Symmetry planes and linked copies are different. If a symmetry plane moves with its part, or if an edit makes a new linked copy, the edits after the next read use it.
+All geometry edits share companion data captured at script start (for instance, setting an overlay to `never` and then moving the hull still moves the overlay—run the hull move in a second call to observe the new setting). Symmetry planes and linked copies are exceptions: updated planes or newly created linked copies take effect after the next read.
 
-A script can draw an image. It calculates the pixels, and `api.pixelsPng(width, height, pixels, palette)` makes a PNG from them: 1 byte for each pixel is gray, 3 bytes are red, green and blue, and 4 bytes add alpha. With a palette, each pixel is the number of a color. `api.addLayer`, `api.setLayerImage` and `api.applyTexture` take the PNG, so no file is necessary. The guide page `texture-script` shows a full script. `api.drawPicture(picture, opts)` draws a picture from the steps of `draw_picture`, and gives its PNG as `png`. The pictures of one run can have a maximum of 20,971,520 in total, which is the pixels of each picture multiplied by its number of steps. The time for these pictures has its own limit of 10 seconds in total.
+Scripts can generate images procedurally via `api.pixelsPng(width, height, pixels, palette)` (`1` byte/pixel gray, `3` RGB, `4` RGBA, or palette indices) and pass them directly to `api.addLayer`, `api.setLayerImage`, and `api.applyTexture` without touching disk (see guide step `texture-script`). `api.drawPicture(picture, opts)` renders `draw_picture` steps and returns `{ png }`. Picture budgets are capped at `20,971,520` total pixel-steps and `10 s` per run.
 
-A script can run for 1 second and use 64 MB of memory. The time in api functions does not count in this second. It has its own limit of 10 seconds in total. The host also sets these limits on its work:
+Scripts are limited to `1 s` of JS execution and `64 MB` of memory (API time is tracked separately with a `10 s` cap). Additional host limits:
 
-- One image call draws a maximum of 512 x 512 pixels. A run draws a maximum of 1,048,576 pixels in total.
-- One call takes a maximum of 8 MB of bytes. A run takes a maximum of 32 MB. A design that the script gives to an api function does not count here, and its pictures do not count in the limits on PNG images.
-- A run keeps a maximum of 16 designs from the api, and a maximum of 128 MB in total.
-- The files for a script are paths in the project folder, or files that you allowed with `--allow` or with the approval of a request. Together, these files can be a maximum of 32 MB.
+- Single image call: `512 × 512` px max; per run: `1,048,576` px max.
+- Single call payload: `8 MB` max; per run: `32 MB` max (designs passed to API functions and their images do not count).
+- Retained API designs: `16` max, `128 MB` total max.
+- Script files (project folder, `--allow`, or approved requests): `32 MB` total max.
 
 ### Rooms in a script
 
-A script can make and change the rooms that Drydock keeps track of. The names of these functions are in `packages/core-rs/src/api/interior.ts`, each with its description.
+Script room APIs live in `packages/core-rs/src/api/interior.ts` and `packages/core-rs/src/api/hands.ts`:
 
-| Work | Edits | Questions |
+| Category | Edits | Questions |
 |---|---|---|
-| Rooms | `makeRoom`, `reshapeRoom`, `setRoom`, `removeRoom`, `moveRooms`, `resizeRoom`, `moveWalls`, `scaleRoom`, `splitRoom`, `mergeRooms`, `pairRooms`, `unpairRooms`, `keepInside`, `adoptRoom`, `fitRoomToWalked`, `pullRoom`, `roomToBody`, `duplicateRooms`, `arrayRooms`, `unlinkRooms` | `roomList`, `proposeRoom`, `roomContents`, `roomPlaced`, `snapPoints`, `paintLost`, `notRecovered`, `gameLoad`, `twinOf`, `roomGrab`, `pullMeans`, `pullMade`, `linkedWith` |
-| Hidden parts | `letDrydockKeep`, `setRoomEdge`, `refitWalked`, `layBarrierFloor` | `ownedStates`, `roomEdges`, `voidTroubles`, `fitWalked` |
-| Corridors and joints | `addCorridor`, `editCorridor`, `findAnotherWay`, `addRoomLink`, `setRoomLink`, `removeRoomLink`, `closeGap` | `planFollow`, `findWay`, `wallsAt` |
-| Lifts, steps and entrances | `addLiftLink`, `setLiftLink`, `addSteps`, `markEntrance`, `unmarkEntrance`, `addEntrance` | `liftDependents`, `entranceDrop`, `bayFit` |
-| People | `addUse`, `attachUse`, `berthHere`, `setSolid`, `keepAboard`, `layCrewPaths`, `keepCrewPaths` | `roomUses`, `solidityOf`, `overboard`, `crewSegments`, `pathScore`, `upAt`, `crewReach` |
-| Checks | | `interiorProblems`, `unanswered` |
+| Rooms (`interior.ts`) | `makeRoom`, `reshapeRoom`, `setRoom`, `removeRoom`, `moveRooms`, `resizeRoom`, `moveWalls`, `scaleRoom`, `splitRoom`, `mergeRooms`, `pairRooms`, `unpairRooms`, `keepInside`, `adoptRoom`, `fitRoomToWalked`, `setPlayers`, `regenerateInnerWalls`, `detachRoomPart`, `setPartRoom`, `syncRoomGroups` | `roomList`, `proposeRoom`, `roomSides`, `roomSpace`, `platformHeight`, `wholeFloor`, `roomContents`, `roomPlaced`, `snapPoints`, `paintLost`, `notRecovered`, `roomCost`, `roomCosts`, `gameLoad`, `twinOf`, `partPlaces`, `roomFloors`, `keepFit` |
+| Interactive pulls & copies (`hands.ts`) | `pullRoom`, `roomToBody`, `duplicateRooms`, `arrayRooms`, `unlinkRooms` | `roomGrab`, `pullMeans`, `pullMade`, `netOfRoom`, `linkedWith` |
+| Contents, saved rooms & lighting (`interior.ts`) | `placeOn`, `arrayContents`, `mirrorContents`, `alignContents`, `spaceContents`, `saveRoom`, `placeRoom`, `setPropFoot`, `bakeRoomLight`, `clearBakedLight`, `applyDimFixes`, `removeDimFix` | `contactOn`, `savedRooms`, `roomCopies`, `dimFixes`, `dimRoomNotes`, `lightFaces` |
+| Hidden parts (`interior.ts`) | `letDrydockKeep`, `setRoomEdge`, `refitWalked`, `layBarrierFloor` | `ownedStates`, `roomEdges`, `voidTroubles`, `fitWalked` |
+| Corridors & joints (`interior.ts`) | `addCorridor`, `editCorridor`, `findAnotherWay`, `addRoomLink`, `setRoomLink`, `removeRoomLink`, `closeGap` | `planFollow`, `findWay`, `wallsAt` |
+| Lifts, steps & entrances (`interior.ts`) | `addLiftLink`, `setLiftLink`, `addSteps`, `markEntrance`, `unmarkEntrance`, `addEntrance`, `setFiringPoint` | `liftDependents`, `entranceDrop`, `bayFit`, `firingPoint`, `useFrame` |
+| Crew (`interior.ts`) | `addUse`, `attachUse`, `berthHere`, `setSolid`, `keepAboard`, `layCrewPaths`, `keepCrewPaths` | `roomUses`, `solidityOf`, `overboard`, `crewSegments`, `pathScore`, `upAt`, `routeInShip`, `crewReach` |
+| Checks (`interior.ts`) | — | `interiorProblems`, `unanswered`, `problemCauses` |
 
-- To name a room, give its key (`room-1`) or the id of one of its parts. `roomList` gives the keys.
-- `addRoom`, `editRoom`, `deleteRoom`, `addDoorBetween` and `generateWalkPaths` are older edits. The parts that `addRoom` makes have no record, thus no corridor follows them. `adoptRoom` makes a record for them.
-- On a room that Drydock keeps track of, Claude cannot use `editRoom`, `deleteRoom`, `addDoorBetween`, `addWindow` or `addWindscreen`. These edits change the room without its record. The refusal names the edit or the tool to use.
-- `checkDesign` does not include the checks of the rooms. `interiorProblems` gives them.
+- Pass a room key (`room-1`) or any part ID inside it (`roomList` returns keys).
+- `addRoom`, `editRoom`, `deleteRoom`, `addDoorBetween`, and `generateWalkPaths` are legacy untracked edits—corridors do not follow `addRoom` rooms until adopted via `adoptRoom`.
+- Tracked rooms forbid `editRoom`, `deleteRoom`, `addDoorBetween`, `addWindow`, and `addWindscreen` because they bypass room metadata; refusals name the replacement edit or tool.
+- `checkDesign` omits room checks; call `interiorProblems` separately.
 
 ## Blender
 
-Blender is a separate MCP server. Drydock does not start Blender, and does not communicate with Blender. Add a Blender MCP server to the same client, next to the server of Drydock. Then Claude works with the two servers.
+Blender runs as an independent MCP server; Drydock neither starts nor communicates with it. Register a Blender MCP server alongside Drydock so Claude can coordinate both.
 
-Claude builds the hull with the tools of Drydock. If you prefer to model the hull in Blender, export a mesh into the project folder. Then Claude imports the mesh with `import_mesh` and checks it in Drydock. If a step needs Blender, the guide tells you, and it tells you why.
+Claude builds hulls natively with Drydock's tools. If you prefer modeling in Blender, export a mesh into the project folder, import it with `import_mesh`, and validate it in Drydock. Guide steps note whenever Blender is recommended and why.
 
 ## Guide step routes
 
-This table shows the route of each guide step. The table is generated from the guide, `GUIDE_STEPS` in `packages/core-rs/src/api/tables.ts`. If the table and the guide are different, a test fails.
+This table maps every guide step to its workflow route. It is generated from `GUIDE_STEPS` in `packages/core-rs/src/api/tables.ts` and validated by a test.
 
 <!-- route-table:start -->
 | Step | Id | Route | Why |
@@ -749,40 +728,33 @@ This table shows the route of each guide step. The table is generated from the g
 
 ## Limits
 
-Drydock refuses some work before it builds anything. The message tells which limit applies.
+Drydock enforces preflight safety limits and reports which limit triggered on refusal.
 
 ### Shapes and rooms
 
-- Round shapes take 3 to 256 segments. A sphere takes 2 to 128 rings. A torus tube takes 3 to 128 sides. Drydock refuses a count outside the range with "must be a whole number from 3 to 256, got ...".
-- A profile for `revolve` can have a maximum of 128 corners. A profile for `extrude` or `loft` can have a maximum of 512 points. The sections of a loft can have a maximum of 8,192 points in total. An `array` can make a maximum of 1,000 copies.
-- A room footprint (`addRoom`, `add_room`, `apply_edits`) can have a maximum of 512 points. The message is "a footprint may have at most 512 points, got ...".
-- The room void builder accepts a room from a design with a maximum of the same 512 outline corners. The void repair fills holes with a maximum of 512 corners, and a maximum of 4,096 open edges in total.
-- In the community samples and the designs of the archive, the rooms with a void to rebuild have a maximum of 12 floor triangles.
+- Round shapes: `3`–`256` segments; spheres: `2`–`128` rings; torus tubes: `3`–`128` sides (refused with `"must be a whole number from 3 to 256, got ..."`).
+- Profiles: `revolve` max `128` corners; `extrude` and `loft` max `512` points; loft sections max `8,192` points total; `array` max `1,000` copies.
+- Room footprints (`addRoom`, `add_room`, `apply_edits`): max `512` points (`"a footprint may have at most 512 points, got ..."`).
+- Room void builder accepts up to `512` outline corners; void repair fills holes up to `512` corners and `4,096` open edges total.
+- Across community samples and archive designs, rooms needing void rebuilds have at most `12` floor triangles.
 
 ### PNG images
 
-- One call can decode a maximum of 67,108,864 pixels (2^26, four 4,096 x 4,096 images) of PNG images. This count includes the sheets that the call draws from these images.
-- Drydock measures each PNG from its header before it decodes a PNG. Thus, if a small file decodes to a very large image, Drydock refuses it first: "one call may decode and draw at most 67,108,864 pixels".
-- This limit applies to these functions:
-  - `planPalette`: the images of the requests, and the sheets that the plan would draw.
-  - `markingLayer` and `bakeAtlas`: the marks, the material image and the sheet.
-  - `fitToReference` and `compare_with_reference`: the drawings.
-- `plan_textures` and `paint_atlas_sheet` first keep their own count, with the same size (67,108,864), before they give anything to the core. This count includes:
-  - The PNG files that they read, as their headers give them.
-  - The textures that they generate. The size of each texture comes from its size option (or the default size of the kind). Drydock calculates these sizes before it draws a texture.
-- Thus Drydock refuses 100 generated 4,096 px textures, and draws none of them: "would draw 16,777,216 pixels, and with the 67,108,864 already counted in this call that is over".
-- Then the core counts again, separately, when `planPalette` or `bakeAtlas` decodes these images and draws its sheets. Thus one call can generate a maximum of 67,108,864 pixels, and the core can count a maximum of 67,108,864 more.
-- The size of a lettered texture comes from its text. Thus the count uses the length of the text. The result is equal to or more than the real size.
-- A `wallPanels` texture with more height than width can be larger than its estimate. Drydock checks its real size immediately after it draws it. If this texture moved the count over the limit, Drydock refuses the call immediately after this texture.
-- Drydock refuses a PNG with more than one IHDR header. Thus the size in the header is the size that Drydock decodes.
-- In a script, the PNGs for one api call can have a maximum of 33,554,432 pixels. This applies to all functions, and includes the inputs from `run_script`. The pictures in a design that the script gives do not count. The PNGs of a full run can have a maximum of 67,108,864 pixels. The message is "one call in a script decodes at most 33,554,432".
-- The textures that a script generates also count in the 67,108,864 pixels of the run, and in its drawing budget.
+- Per-call decode/draw budget: `67,108,864` pixels (`2^26`, four `4,096 × 4,096` images), including generated sheets.
+- Headers are checked prior to decoding, rejecting decompression bombs early (`"one call may decode and draw at most 67,108,864 pixels"`).
+- Applies to `markingLayer`, `bakeAtlas`, `fitToReference`, and `compare_with_reference`.
+- `plan_textures` and `paint_atlas_sheet` enforce a `67,108,864`-pixel TypeScript preflight budget (PNG headers plus generated texture sizes before drawing)—for example, refusing 100 generated `4,096 px` textures before drawing any (`"would draw 16,777,216 pixels, and with the 67,108,864 already counted in this call that is over"`).
+- Inside the core, `planPalette` uses its own larger `125,829,120`-pixel budget (`PLANNER_CALL_PIXELS`: 15 × `2048²` sources plus 15 × `2048²` sheets), while `bakeAtlas`, `markingLayer`, and `fitToReference` use `67,108,864`.
+- Lettered-texture estimates derive from text length (guaranteed ≥ actual size).
+- Tall `wallPanels` textures (height > width) may exceed their estimate; Drydock checks actual size immediately after drawing and aborts if exceeded.
+- PNGs with multiple `IHDR` headers are rejected so header dimensions always match decoded dimensions.
+- In scripts, per-API-call PNG cap is `33,554,432` pixels (excluding images embedded in designs passed to the call); full-run cap is `67,108,864` pixels (`"one call in a script decodes at most 33,554,432"`).
+- Generated script textures also count toward the `67,108,864`-pixel run cap and drawing budget.
 
 ### Triangles
 
-- One call, one list of shapes and one script run each have a triangle budget. This budget is a safety limit of Drydock, not a limit of the game. It is ten times what the game can hold.
-- The game holds a maximum of 120,000,000 bytes of design memory. Finalize refuses a design from 121,200,000 bytes. Edits never refuse a design for this reason. Their notes tell you when Finalize will refuse the design.
-- The smallest number of bytes for a triangle is half of a 235-byte flat quad face. At this size, ten times the limit is 10,212,765 triangles. Thus one call or one list of shapes can build a maximum of 10,212,765 triangles.
-- Drydock refuses a list over this limit with "one list of shapes may build at most 10,212,765 triangles, Drydock's safety limit".
-- Some builders multiply their input (for example `array` and `loft`). These builders calculate their size first, and refuse before they build.
-- A script run can build a maximum of 40,851,060 triangles in total, four times the limit for one call. This count includes what the api builds and what the edits of the script add.
+- Safety limits are `10×` the game's capacity (not game limits).
+- The game holds up to `120,000,000` bytes of design memory, and Finalize refuses from `121,200,000` bytes. Edits never refuse solely for memory size—warnings note when Finalize will refuse.
+- At half a 235-byte flat quad per triangle, `10×` the game limit equals `10,212,765` triangles—the per-call and per-shape-list cap (`"one list of shapes may build at most 10,212,765 triangles, Drydock's safety limit"`).
+- Multiplying builders (such as `array` and `loft`) preflight counts and refuse before building.
+- Scripts allow up to `40,851,060` total triangles across all API builds and edits (`4×` the single-call cap).

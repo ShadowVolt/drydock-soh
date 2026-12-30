@@ -1,59 +1,60 @@
 # Volumes and modules
 
-Every system takes a share of the hull volume. On the **Systems** tab, under **Volumes and modules**, click **Set starter volumes** and move the sliders from there.
+Every ship system claims a share of total hull volume. On the **Systems** tab under **Volumes and modules**, click **Set starter volumes**, then adjust the sliders as needed.
 
-What you give to one system comes out of **Framework** first. **Full report** opens the game's own figures beside the sliders.
+Increasing any system deducts volume from **Framework** first. Click **Full report** to compare the game's calculated figures alongside the sliders.
 
 ## Systems
 
 | System | Gives | Depends on |
 |---|---|---|
-| **Framework** | Hits, four times as many per m³ as the rest | What the others leave |
-| **Armor** | More hits for the whole hull | Makes the hull heavier |
-| **Maneuver drive** | Acceleration and turning | Power, total mass |
-| **Power plant** | Power for everything | Fuel, except with a solar array |
-| **Capacitor** | Stored power, to start an FTL drive and fire energy bays | Power plant |
-| **Fuel** | Time under way | Nothing |
-| **Life support** | Air for the people aboard, about 1 m³ a berth | Power |
-| **Sensors** | Range, also for bays and transporter | A sensor station |
-| **Shields** | Protection | A shield station, power |
-| **FTL drive** | Travel between stars | An engineer station, capacitor, hull volume |
-| **Bay** | A weapon or another device | A fire control station |
-| **Hold** | Cargo | A room set to **Hold** |
+| **Framework** | Hit points (4x as many per cubic meter as other systems) | Whatever volume remains |
+| **Armor** | Extra hit points across the entire hull | Increases hull mass |
+| **Maneuver drive** | Acceleration and turn rate | Power, total mass |
+| **Power plant** | Electricity for all ship systems | Fuel (except solar arrays) |
+| **Capacitor** | Stored energy for FTL jumps and energy weapon bays | Power plant |
+| **Fuel** | Endurance while underway | Nothing |
+| **Life support** | Air for everyone aboard (about 1 cubic meter per berth) | Power |
+| **Cryo** | Long-term sleep capacity for cryo berths | Cryo berths |
+| **Sensors** | Detection range (required by bays and transporters) | Sensor station |
+| **Shields** | Energy barrier protection | Shield station, power |
+| **FTL drive** | Interstellar travel | Engineer station, capacitor, hull volume |
+| **Bay** | Weapon or utility bay system | Fire Control station |
+| **Hold** | Cargo capacity | A room set to **Hold** |
 
-Armor of 5% of the hull volume doubles both the weight of the empty hull and its hits. For the drive, see [Slow ship](slow-ship.md).
+Allocating 5% of hull volume to Armor doubles both empty hull mass and hit points. If maneuverability feels sluggish, check [Slow ship](slow-ship.md).
 
 ## Modules
 
-All modules are in one section under the sliders. Point at one to see what would change, and click to fit it.
+All module choices live in one section beneath the volume sliders. Hover over any module to preview stat changes, then click to fit it.
 
-For gravity aboard, choose the **Life Support Gravity Module**.
+To enable artificial gravity aboard ship, fit the **Life Support Gravity Module**.
 
 ## Changed hull
 
-- **Larger hull:** the new volume belongs to no system yet. **Apply** gives it to **Framework**.
-- **Smaller hull:** **Fit to hull volume** takes what is missing from **Framework** first, then from the others.
+- **Larger hull:** extra volume stays unassigned until you click **Apply**, which adds it to **Framework**.
+- **Smaller hull:** click **Fit to hull volume** to trim excess volume from **Framework** first, then from other systems.
 
 ## More hull volume
 
-The game counts Hull parts only, usually on a grid with a point every meter. Mesh parts, landing gear and turrets add nothing, and rooms take nothing away.
+The game samples Hull parts only, typically on a 1-meter grid. Mesh parts, landing gear, and turrets contribute zero volume, and interior rooms subtract zero volume.
 
-- Make the hull wider or higher. A part thinner than a meter can miss the points and count for nothing.
-- Build the hull as closed bodies. A closed body counts what is inside it, while a shell of thin plates counts little more than the plates. A box put inside such a shell does nothing in the game.
-- Close the gaps: parts that should touch must touch.
-- [Finalize](finalize.md) moves its copy by less than a meter if that gains volume. It adds nothing to the ship.
+- Widen or thicken hull shapes. Sections thinner than 1 meter can miss sample points and count for nothing.
+- Build closed solid volumes. A sealed body counts its full interior, whereas a shell of thin plates counts little more than the plates themselves (putting a separate box inside a thin shell does nothing in the game).
+- Seal gaps so adjacent parts actually touch.
+- [Finalize](finalize.md) shifts its exported copy by less than 1 meter when doing so captures extra volume, without altering your geometry.
 
-More hull also weighs more.
+More hull volume also increases ship mass.
 
 ## Quality
 
-- **Chosen quality:** the figures and Preview go by it. Set it to the quality you build with.
-- **Minimum quality:** the game checks the design at it, and the ship can only be built from parts at least that good.
+- **Chosen quality** (on **Systems › Volumes and modules**): drives the displayed figures and **Preview**. Set it to match the material quality you plan to build with.
+- **Minimum quality** (at the bottom of **Systems › Ship**): the baseline the game validates and enforces when the blueprint is built.
 
 ## Streamlining
 
-Under **Ship**, on the same tab. Each step makes the hull heavier and stronger. Choose Atmospheric at least for a ship that flies in air.
+Set streamlining under **Ship** on the **Systems** tab. Each tier adds both mass and hull strength. Pick at least **Atmospheric** for ships meant to fly inside atmospheres.
 
 ## Mod system markers
 
-On the **Systems** tab, you can also pin custom positions for the 9 canonical ship systems (`#osm1-x-sys-*` markers) so damage, status, and immersion mods report and place effects at the right spots in your ship. See [Mods and Play with Mods](mods.md).
+On **Systems › Volumes and modules**, scroll below **Modules** to **System Markers** to pin custom positions for the 9 canonical ship systems (`#osm1-x-sys-*` markers) so damage, status, and immersion mods place alerts and effects accurately on your ship. Use **Pin Location**, **Move Pin**, or **Cancel Pin** to set a marker (it reads **Auto** when unpinned), or **Clear** to reset it. See [Mods and Play with Mods](mods.md).

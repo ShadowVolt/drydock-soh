@@ -1,44 +1,46 @@
 # Marks and displays
 
-For a name or an emblem on the hull, open the **Surface** tab, switch to **Detailing** and click **Mark** on the tool shelf. Choose the **Content**, then click the hull. The preview is green where the mark fits.
+To add a name or emblem to the hull, open the **Surface** tab, switch to **Detailing**, and click **Mark** on the tool shelf. Pick the **Content** type and click the hull—the preview highlights green wherever the mark fits.
 
 | Content | Result |
 |---|---|
-| **Text** | Your own words, in a font and color you choose |
-| **Picture** | A picture from the list of textures, such as an emblem |
-| **Game name** | Filled in by the game: ship, empire, captain, berth's occupant, or the empire's flag |
+| **Text** | Custom text rendered in the font and color you choose |
+| **Picture** | An image already in the texture list, such as an emblem |
+| **Decal** | Places a sheet or artwork directly as a decal on the hull |
+| **Game name** | Dynamic in-game text or artwork: **Spacecraft name**, **Empire name**, **Captain's name**, **Berth name**, or **Empire flag** |
 
-**Shift** and the wheel change the height, **R** rotates it. **Show free areas** lights the places where it fits. On a gently curved hull, tick **Follow curved surface**.
+Hold **Shift** and scroll the mouse wheel to resize the height, and press **R** to rotate. Toggle **Show free areas** to light up valid placement spots, and check **Follow curved surface** on gently curving hulls.
 
-With **Mirror**, the other side gets a mark that reads the right way. Marks follow the hull. To change one, select it and look under **Marks and panel lines** at the right.
+Enable **Mirror** to place a readable copy on the opposite side. Marks track hull changes; select one to adjust it under **Marks and panel lines** on the right.
 
 ## Drawn displays
 
-This is a picture of a screen and never changes.
+Drawn displays bake a static screen graphic onto a panel and never update in-game.
 
-1. Select the faces of the panel.
-2. In **Detailing**, click **New** over the list of textures and choose **Display…**.
-3. Choose a **Layout** and a **Style**, and type a **Title** and **Labels**.
-4. Tick **Apply to selected faces** and click **Make display**.
+1. Select the panel faces.
+2. Under **Surface › Detailing**, click **New** above **Textures** (its menu holds **Texture from File…**, **Trim Sheet…**, **Display…**, **Text…**, **Display Style…**, and **Design Color…**) and choose **Display…**.
+3. Pick a **Layout** and **Style**, then enter a **Title** and **Labels**.
+4. Check **Apply to selected faces** and click **Make display**.
 
 ## Live displays
 
-Screens with real data are on the **Interior** tab, in **Furnish**:
+Working screens that show real game data live under **Interior › Furnish**:
 
-- **Station:** each comes with the working screen of its post.
-- **Crew & Passengers**, **Screen:** alert, mission, air pressure and world map, and the service panels where crew repair a system.
+- **Station:** Includes the live control screen tied to that post.
+- **Crew & Passengers**, **Screen:** Alert, mission, air pressure, and world map displays, plus system service panels where crew perform repairs.
 
-The panel of an FTL drive needs an [engineer station](stations-and-crew.md), that of a weapon a fire control station.
+An FTL drive panel requires an [engineer station](stations-and-crew.md); a weapon panel requires a fire control station.
 
 ## Mod displays
 
-With the bundled `displays` kit mod (or any display pack or code mod), you can place custom live 2D screens and 3D holograms anywhere on the ship:
+With the bundled `displays` kit mod (or any display pack or code mod), you can place custom live 2D **Panel** screens and 3D **Hologram** displays anywhere on the ship:
 
-- Select a face on the **Surface** tab and choose **Make Mod Display**.
-- Or place one directly from **Interior › Furnish › Mods**.
+- Select a part or face, switch to **Surface › Detailing**, and click **Make Mod Display** inside the right-hand **Marks and panel lines** group (it is not in **Materials** and not on the tool shelf).
+- Set **Display**, **Look**, **High Contrast**, **Scale (%)**, **Rise Up (+Z)**, and **Base Color**, then click **Flat Paint + Glow & Apply Display** (single undo step) or **Apply Display Tag Only**. For multi-face parts, **Extract Face to Display Part** separates your selected faces first; **Remove Display Tag** clears the tag.
+- To place a ready-made mod object or light instead, use **Interior › Furnish › Mods**, **Model › Shift+A › Mod Object…**, or **Make Mod Light** on the **Surface › Detailing** tool shelf.
 
-Mod display tags use `#osd2-` or `#osm1-<tag-id>-<kind>` (for example `#osm1-dd-status` for the bundled `displays` mod), and preview live inside Drydock Preview. See [Mods and Play with Mods](mods.md) for byte limits, display ownership, and bundling display packs in `.SoH` files.
+Mod display tags use `#osd1-<kind>`, `#osd2-<kind>`, or `#osm1-<tag-id>-<kind>` (for example `#osm1-dd-status` for the bundled `displays` mod) and preview live inside Drydock Preview. See [Mods and Play with Mods](mods.md) for byte limits, display ownership, and bundling display packs inside `.SoH` files.
 
 ## Cost
 
-Marks with the same text share one small two-color picture. A drawn display costs as much as any [picture](blueprint-size.md#pictures).
+Marks sharing identical text reuse a single small two-color image. A drawn display costs the same memory as any [picture](blueprint-size.md#pictures).

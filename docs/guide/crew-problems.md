@@ -1,40 +1,40 @@
 # Crew problems
 
-On the **Interior** tab, switch to **Crew**. The list at the right shows who can't get to their station, and why. Click **Lay Crew Paths** first.
+On the **Interior** tab, open **Crew**. The right-hand list identifies every crew member who cannot reach a station and explains why. Start by clicking **Lay Crew Paths**.
 
-If that doesn't help, click the person's name to see where the way breaks. **Test Route** does the same between any two places.
+If the problem persists, click the crew member's name to highlight where the route breaks. Use **Test Route** to check navigation between any two points.
 
-In Preview, **F4** opens the crew list, with what stopped each person. Choose one and press **Enter** to see the place in the design.
+In Preview, press **F4** to open the crew list along with each blocker. Select an entry and press **Enter** to jump directly to that spot in your design.
 
 ## Crew stand still
 
-- **No power:** without it, most of the crew do nothing. In Preview, **P** turns it on.
-- **Landed:** the crew don't start the ship unasked. Turn the power on, or order them to take off.
-- **Room closed to them:** set **Crew Access** on the room's card to **Crew and players**.
+- **No power:** Most crew remain idle without power. Press **P** in Preview to power up.
+- **Landed:** Crew will not start the ship unprompted. Switch power on or issue a takeoff order.
+- **Room closed to crew:** Open the room's card, expand **Crew Access**, and set **Used by** to **Crew and players** (instead of **Players only**).
 
 ## Empty station
 
-- There are too few berths, or berths of the wrong [kind](stations-and-crew.md#berths).
-- You are at a station of the same kind. The crew leave it to you.
-- Everyone takes the nearest free station, so with too few berths the farthest stays empty. Select it and click **Add Berth**.
+- You have too few berths, or berths of the wrong [kind](stations-and-crew.md#berths).
+- You are currently occupying a station of the same type; crew leave it to you.
+- Crew fill the nearest free station first, leaving the farthest empty when berths run short. Select that station and click **Add Berth**.
 
 ## Stopped on the way
 
-- **At a door:** their path isn't tied to it, so it stays shut. Lay the paths again.
-- **In a room:** something solid is in the way. Move it, or set its **Collision** to **Walk through**.
-- **Before the seat:** they wait two minutes, because the path ends in another room than the seat. Move the seat, or lay the paths again.
+- **At a door:** The crew path is not linked to that door, so it stays closed. Click **Lay Crew Paths** again.
+- **In a room:** A solid object blocks the route. Move it aside or change its **Collision** setting to **Walk through**.
+- **Just before the seat:** Crew pause for two minutes when the path ends in a different room than the seat. Move the seat inside the same room or lay crew paths again.
 
 ## Waiting at a lift
 
-All lifts of a ship share one wait of 10 seconds between moves, so add stairs or a ladder, not a second lift. If the crew never use the lift, tick **Crew access** on its card.
+All lifts on a ship share a single 10-second cooldown between trips. Add stairs or a ladder instead of extra lifts. If crew ignore a lift altogether, check **Crew access** on its card.
 
 ## Wrong position
 
-Select the station and use **Face Screen**, **Add Seat** or **Move to Floor**.
+Select the station and run **Face Screen**, **Add Seat**, or **Move to Floor**.
 
 ## Crew don't fire
 
 - Neither you nor an officer is aboard.
-- The sensors are off, or the target is too far away.
-- The turret can't reach the target. See its [firing map](turrets-and-bays.md#firing-map).
-- In Preview, **Crew fire** is off. The **Fight** panel (**F6**) gives the reason for each gun.
+- Sensors are off, or the target is out of range.
+- The turret arc cannot reach the target. Check its [firing map](turrets-and-bays.md#firing-map).
+- **Crew fire** is disabled in Preview. Open the **Fight** panel (**F6**) to see why each gun is holding fire.

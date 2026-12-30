@@ -1,14 +1,14 @@
 # Curves and edges
 
-In edit mode, select the faces that should run into each other and click **Smooth**, under **Shape** at the right. The edges between them disappear. The edge around the selected faces stays as it was, so a hard edge there stays hard.
+In edit mode, select the faces you want to blend together and click **Smooth** under **Shape** on the right. The interior edges vanish, while the outer boundary edges keep whatever sharpness they already had.
 
 ## Round nose
 
-1. Select the end face and the faces around it.
+1. Select the end face together with the faces bordering it.
 2. Click **Smooth**.
-3. Drag **Roundness** and let go.
+3. Drag **Roundness** and release.
 
-**Smooth** bulges the faces outward, so the end gets longer and thicker. **Roundness** rounds it off and keeps that length. If nothing bends, the faces end at hard edges all around: select the next faces as well.
+**Smooth** bulges the selection outward, adding length and thickness. **Roundness** rounds the silhouette off while preserving that length. If nothing curves, hard edges enclose your selection—include the next ring of faces and try again.
 
 ![Box hull end in three steps: flat, after Smooth, and after Roundness](../pictures/guide/curves-and-edges.webp)
 
@@ -16,36 +16,39 @@ In edit mode, select the faces that should run into each other and click **Smoot
 
 | Selection | Button | Result |
 |---|---|---|
-| Edges | **Hard** | A visible edge, straight or curved |
-| Edges | **Soft** | No visible edge |
-| Edges | **Curved**, **Straight** | The run of the edge itself |
-| Faces | **Single Curve** | Bent one way and straight the other, like the side of a barrel |
-| Points | **Corner** | Curves end here, so the outline can break |
-| Points | **Continuous** | Curves run on through the point |
+| Edges | **Hard** | Visible crease, straight or curved |
+| Edges | **Soft** | Blended seamlessly across the edge |
+| Edges | **Curved**, **Straight** | Controls whether the edge itself bends |
+| Edges | **Segments** | Sets segment count from 1 to 64 (or automatic) for curved edges |
+| Faces | **Single Curve** | Curved in one direction and straight in the other (**Along** or **Across**, also under **Mesh › Shape › Single Curve…**) |
+| Faces | **Turn Diagonal** | Flips the internal diagonal across a curved face to smooth folds |
+| Points | **Corner** | Stops curves at the point so the outline can break sharply |
+| Points | **Continuous** | Lets curves flow smoothly through the point |
 
-**Flat** levels faces again. To bend one edge your own way, select it alone and type its **Handles**: which way each end sets off, and how far. **Curved** undoes that.
+Click **Flat** to level curved faces again, or check **Straight new edges** so newly added edges stay straight by default. To shape a single edge precisely, select it alone and type values into **First End** and **Second End** under **Handles** (setting the direction and length leaving each end). Click **Curved** to reset custom handles.
 
 ## Rounded edges
 
-- **Bevel:** a narrow rounded or slanted strip in place of an edge. Select the edges, press **Ctrl+B** and drag the white dot. The texture runs on over the bevel at its true size.
-- **Fillet:** a rounded join between two parts, such as a wing and a body. In object mode, select one part, **Shift**-click the one to keep, and click **Fillet**. The two become one part.
+- **Bevel:** Replaces an edge with a narrow rounded or angled strip. Select edges, press **Ctrl+B**, and drag the white dot. Textures flow across the bevel at true scale.
+- **Fillet:** Builds a rounded transition between two parts, such as a wing meeting a fuselage. In object mode, select one part, **Shift**-click the part you want to keep, and click **Fillet**. Both merge into a single part.
+- **Subdivide creases:** When subdividing in object mode, use **Crease weight** (`0` to `1`, default `1`) beside **Sharp edges** to control how strongly marked edges resist rounding.
 
-A bevel closes every corner, however many edges meet there. Where room is short, it depends on the part:
+Bevels cleanly close every corner no matter how many edges meet there. When space gets tight, behavior depends on the part type:
 
-| Part | Bevel |
+| Part | Bevel behavior |
 |---|---|
-| Lofts and imported parts | Narrower only at the tight spot. An edge between two narrow corners gets an even bevel. An edge with no room stays sharp, and the status bar names the place |
-| Shapes added in Drydock | One width for all edges. If it doesn't fit, Drydock offers the widest that does |
+| Lofts and imported parts | Narrows only at the tight spot. An edge between two narrow corners stays even. Edges with zero room remain sharp, and the status bar names the location |
+| Shapes added in Drydock | Uses one width across all edges. If it does not fit, Drydock offers the widest width that works |
 
 ## Lost curves
 
-**Subdivide**, **Decimate**, **Fillet**, **Shell**, **Deform** and **Symmetrize** make all curved edges of a part straight. So does **Bridge** between two parts. Use them before you round the hull.
+**Subdivide**, **Decimate**, **Fillet**, **Shell**, **Deform**, **Symmetrize**, **Conform to surface**, and **Bridge** between two parts straighten all curved edges on a part. Finish those operations before rounding the hull.
 
 ## Imported hulls
 
-The buttons above work on an imported part too. But where its roundness is built from many small faces, change only the light, not the shape:
+The buttons above work on imported parts too, but when an imported hull gets its curves from many small faces, adjust shading rather than geometry:
 
-- **Smooth by angle**, under **Object › Shading**, does the whole part: edges that bend less than the angle look smooth.
-- **Shade Smooth** and **Mark Sharp**, under **Mesh › Shading**, work on selected faces and edges. Use them second, because **Smooth by angle** replaces them.
+- **Smooth by angle** under **Object › Shading** or **Mesh › Shading** affects the whole part: edges sharper than the angle stay creased, shallower ones look smooth.
+- **Shade Smooth**, **Shade Flat**, **Mark Sharp**, and **Clear Sharp** under **Mesh › Shading** target selected faces and edges. Run them after **Smooth by angle**, because **Smooth by angle** overwrites them.
 
-If single faces still look too dark or creased, see [Surface problems](surface-problems.md).
+If individual faces still shade too dark or look creased, see [Surface problems](surface-problems.md).

@@ -1,45 +1,45 @@
 # Walking problems
 
-The floors and walls you see hold nobody. People move inside an unseen space, the walkable space, and stop where it ends. **View › Show Game Parts** shows it.
+Visible floors and walls do not block movement. Characters move inside an invisible walkable space and stop at its boundary. Turn on **View › Show Game Parts** to inspect it.
 
-Select the room on the **Interior** tab first. The strip under the view names what is wrong with it, often with a button that fixes it. In Preview, **Shift+Enter** takes you out on the spot.
+On the **Interior** tab, select the problem room. The status strip beneath the viewport names the issue and often provides a one-click fix. In Preview, press **Shift+Enter** to exit right where you are standing.
 
 ## Stopped in a doorway
 
-The walkable spaces of the two rooms don't meet. Look under **Connections** at the right. If the connection came apart, use the button there, such as **Join** or **Reroute Hallway**. Otherwise remove the door and [add it again](doors-and-windows.md).
+The walkable spaces of the two rooms do not connect. Check **Connections** on the right panel and click **Join** or **Reroute Hallway** if they drifted apart. If that does not fix it, delete the door and [add it again](doors-and-windows.md).
 
 ## Stopped in the open
 
-- **Furniture:** select what stands there. Under **Collision**, choose **Walk through**.
-- **Near the hull:** in a room from a hull part, people stop a short way from the hull. The card says how far.
-- **Changed room:** the walkable space no longer fits the walls. Click **Refit Walkable Space**.
-- **Stairs or ramp:** delete them and add them again.
+- **Furniture:** Select the blocking item and set **Collision** to **Walk through**.
+- **Near the hull:** Inside rooms generated from a hull part, movement stops a short margin away from the hull. The room card shows the exact offset.
+- **Reshaped room:** The walkable space no longer matches the updated walls. Click **Refit Walkable Space**.
+- **Stairs or ramp:** Delete and place them again.
 
 ## Falling
 
-- **Into the room below:** nothing lies between the two rooms. Move them apart until there is a slab of 1 ft (0.3 m) or more.
-- **Off an edge:** under **Edges** on the room's card, set that side to **Held**. A platform's edges are open until you do.
-- **Out of the ship:** the room reaches past the hull. Move it in, make the hull larger there, or click **Add Outer Barrier**.
+- **Into the room below:** No solid slab separates the floors. Space the rooms apart until the slab is at least 1 ft (0.3 m) thick.
+- **Off an edge:** Under **Edges** on the room's card, change that side to **Held**. Platform edges start open until you lock them.
+- **Out of the ship:** The room reaches past the hull shell. Pull it inward, expand the hull there, or click **Add Outer Barrier**.
 
-A barrier that belongs to a door or to landing gear stops nobody. Choose **Nothing** under **Belongs to**.
+Barriers assigned to a door or landing gear never stop movement. Change **Belongs to** to **Nothing** for solid containment.
 
 ## Floating
 
-A room made from a hull part floats until you choose its gravity. Over a platform, gravity ends at its **Gravity Height**.
+Hull-derived rooms stay zero-G until you assign gravity. Above a platform, gravity stops at its **Gravity Height**.
 
-In the whole ship, the life support has no gravity or no volume. Choose the [**Life Support Gravity Module**](volumes-and-modules.md#modules) and give **Life support** some volume. In a single room, its [gravity](light-and-gravity.md#gravity) is set to **None**.
+If the whole ship floats, life support lacks either gravity or volume. Select the [Life Support Gravity Module](volumes-and-modules.md#modules) and allocate volume to **Life support**. If only one room floats, verify its [gravity](light-and-gravity.md#gravity) is not set to **None**.
 
 ## View through a wall or ceiling
 
-Nobody ducks in the game. If a doorway or ceiling is lower than the eyes, the view goes through it. Make it higher. At a wall, the walkable space reaches too far: refit it.
+Characters cannot duck in OpenShores. Any doorway or ceiling lower than eye height causes the camera to clip through it, so raise the clearance. If the camera clips into a wall, refit the walkable space.
 
 ## Doors
 
-- **Doesn't open by itself:** set **Access** to **Automatic** under [Edit Motion…](doors-and-windows.md#door-motion). If it is, its switches are too far from the doorway. Add the door again.
-- **Doesn't open at all:** it has no open position. Choose a **Motion** there.
-- **Lets people through while shut:** remove it and add it again.
-- **Stands in a solid wall:** cut an opening in the wall behind it.
+- **Won't open automatically:** Set **Access** to **Automatic** under [Edit Motion…](doors-and-windows.md#door-motion). If it is already automatic, its switches sit too far from the doorway—delete and add the door again.
+- **Won't open at all:** No open position is configured. Choose a **Motion** under **Edit Motion…**.
+- **Walks through while closed:** Delete the door and add it again.
+- **Blocked by a solid wall:** Cut an opening in the wall behind the door.
 
 ## Ramps
 
-If you jump up at the foot of a ramp, or stand on air beside it, remove the entrance and [build it again](entrances.md).
+If you hop upward at the foot of a ramp or stand on empty air next to it, remove the entrance and [build it again](entrances.md).
