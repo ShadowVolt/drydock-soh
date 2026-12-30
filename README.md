@@ -4,11 +4,11 @@
 
 # Drydock
 
-**A free, open-source spacecraft designer for [OpenShores](https://openshores.net) / Shores of Hazeron.**
+**A free, open-source spacecraft designer and modding suite for [OpenShores](https://openshores.net) / Shores of Hazeron.**
 
-Model hulls, sculpt & furnish interiors, texture surfaces, set up the system and crew features, and walk or fly your ship before exporting a fully-functional `.SoH` file for the game.
+Model hulls, sculpt & furnish interiors, texture surfaces, configure systems & crew, add live ship mods, and walk or fly your ship before exporting a ready-to-play `.SoH` file for the game.
 
-[**Download Latest Release**](https://github.com/ShadowVolt/drydock-soh/releases/latest) · [Getting Started](docs/getting-started.md) · [Guide](docs/guide/README.md) · [Development/Building](docs/development.md) · [Issues](https://github.com/ShadowVolt/drydock-soh/issues)
+[**Download Latest Release**](https://github.com/ShadowVolt/drydock-soh/releases/latest) · [Getting Started](docs/getting-started.md) · [Guide](docs/guide/README.md) · [Drydock Mods](https://github.com/ShadowVolt/drydock-mods) · [Development/Building](docs/development.md) · [Issues](https://github.com/ShadowVolt/drydock-soh/issues)
 
 </div>
 
@@ -20,40 +20,58 @@ Model hulls, sculpt & furnish interiors, texture surfaces, set up the system and
 
 ## What is Drydock?
 
-Drydock is intended to be a full-fledged replacement for SoH's original designer. It has several workspaces for different aspects of the design process: Modeling, Surfaces/textures, Interiors, and Systems. It even has a robust system of checks to help you make sure your ship doesn't run into any unexpected issues, particularly with the game's actual collision, gravity, crew-pathing, and blueprint-size rules.
+Drydock is a full-fledged replacement for SoH's original ship designer, built around five dedicated workspaces — **Model**, **Surface**, **Interior**, **Systems**, and **Launch** — plus a live **Preview Mode** and an integrated **OpenShores Mod Manager** (OSM API 1.2). A built-in checks engine validates your ship against the game's real collision, gravity, crew-pathing, hull-volume, and blueprint-size rules before you export.
 
-It's designed for use by anyone, regardless of one's prior experience in 3D modeling or CAD (cough cough the game's designer). To accommodate this, there is built-in support for AI workflows through a MCP server; primarily designed for use with Claude, but it still works with most other modern AI models.
+It's designed for use by anyone, regardless of prior experience in 3D modeling or CAD (cough cough the game's designer). For AI-assisted building, Drydock includes an MCP server (`Drydock.mcpb`) and an optional built-in **Claude Code / Antigravity** pane (disabled unless you turn it on).
 
-## Screenshots:
+Spacecraft only for now; buildings are not supported yet. (Planned for later!)
+
+## Highlights
+
+- **Hull & Detail Modeling (`Model`):** Lofted cross-sections, push/pull, bevel, inset, loop & knife cuts, boolean holes/pockets, shrinkwrap hull wrapping, 3D canopy windows, conform-to-surface, live symmetry & linked duplicates, local orientation frames, reference images, interchangeable part types (in-place conversion & face extraction), a unified **Collections & Rooms** Scene Outliner, and **OBJ / glTF / STL** import & export.
+- **Surfaces & Texturing (`Surface`):** Trim sheets, UV mapping/packing/stitching, layered texture painting (with GIMP/Krita/Paint.NET workflow support), decals, emblems, hull lettering, panel lines & plates, and automatic 15-slot texture palette packing.
+- **Interiors & Moving Parts (`Interior`):** Pull rooms, hallways, platforms, ledges, stairs, and lifts at any angle or gravity direction; step inside rooms and directly edit **Hull Interior** walkable-space meshes with 3D handles; build animated doors, ramps, hatches, landing gear, and custom turrets; pair stations explicitly; bake room lighting; and reuse furniture and rooms from the **Prop & Room Library**.
+- **Systems & Finalize (`Systems` & `Launch`):** Live volume and module budgets, weapon bays/turrets, custom mod system markers, automated ship & crew-path checks, `.SoH` mod-pack bundling, and one-click **Finalize** for the game.
+- **Live Preview & Test Fight (`Preview`):** Walk aboard your ship, test doors, lifts, and landing gear, fly in space and atmosphere, run a live **Test Fight** against another ship, and preview live mod displays, 3D holograms, animated parts, dynamic lights, particles, and 3D audio.
+
+## Modding & OpenShores Mods (OSM API 1.2)
+
+Drydock 2.0 introduces a complete modding workflow for OpenShores, backed by the companion **[ShadowVolt/drydock-mods](https://github.com/ShadowVolt/drydock-mods)** repository:
+
+- **Works out of the box:** Drydock bundles the dual-platform native OpenShores mod loader (`drydockmods.dll` for Windows x64, `libdrydockmods.so` for Linux x64) and **6 signed kit mods** — `displays` (live 2D & 3D ship displays/holograms), `announcer` (computer voice & alert klaxons), `immersion` (combat light flickers, explosions, and fires), `part-fx` (animated tagged parts, fold-out displays, rigged models, and dynamic lights), `drydock-client` (QoL and designer/hull-volume fixes), and `voice-default`.
+- **Built-in Mod Manager & Play with Mods:** Auto-detects your OpenShores install (with a Browse picker), configures per-mod options and display ownership, and launches via **Play with Mods** or **Play Without Mods**. Unsigned mods and **Dev Mod Folders** are enforced as local-only (Preview and allowlisted RFC1918 local servers).
+- **First-class authoring tools:** Place mod displays, lights, and custom objects directly from **Interior › Furnish › Mods**, **Model › Add → Mod Object…**, and **Surface › Make Mod Display / Make Mod Light**; stack behaviors in the Inspector's **Mod Behaviors** section; inspect 3D viewport gizmos & live animated overlays; bundle signed asset packs directly into `.SoH` ships; and read the offline **Help › Mod Authoring Guide** inside Drydock.
+
+## Screenshots
 
 | | |
 | :---: | :---: |
-| <img src="docs/pictures/guide/sections.webp" alt="Lofted hull and cross-section editor in Drydock" width="100%" /><br/>**Hull Modeling Suite**<br/>Push, pull, bevel, cut, and loft hulls from sections with live symmetry and reference images. | <img src="docs/pictures/guide/rooms.webp" alt="Interior rooms pulled by hand" width="100%" /><br/>**Interior Creation Tools**<br/>Pull walls into bays, hallways, ledges, stairs, and lifts at any angle or gravity direction. |
-| <img src="docs/pictures/guide/landing-gear.webp" alt="Folding landing gear animation timeline" width="100%" /><br/>**Moving parts!**<br/>Tools for making (sort-of) animated doors, ramps, hatches, and landing gear. | <img src="docs/pictures/surface-texturing.webp" alt="Drydock Surface workspace showing a 22-strip trim sheet, 3D face highlighting, and texture palette" width="100%" /><br/>**Surface/texturing**<br/>Drydock has tools for editing, assembling, mapping UVs, and setting up trim sheets; as well as automatic palette packing for optimal texture slot usage. |
-
-When you're done, walk aboard and fly your ship in Preview Mode, just like in the game!
-
-Additionally: live **Systems** volume and module budgets, **OBJ / glTF / STL** import, a reusable **Prop & Room Library**, a built-in **Mod Manager** and OpenShores mod support (bundled mod loader and signed kit mods, API 1.2, live Preview, first-class mod objects/displays/behaviors, and Play with Mods), one-click **Finalize** for the game, and optional **[Claude Code](docs/claude-pane.md)** integration (disabled unless you turn it on). Spacecraft only for now; buildings are not supported yet. (But are planned for later!)
+| <img src="docs/pictures/guide/sections.webp" alt="Lofted hull and cross-section editor in Drydock" width="100%" /><br/>**Hull Modeling Suite**<br/>Push, pull, bevel, cut, and loft hulls from cross-sections with live symmetry, local frames, and reference images. | <img src="docs/pictures/guide/rooms.webp" alt="Interior rooms pulled by hand" width="100%" /><br/>**Interior Creation Tools**<br/>Pull rooms, hallways, ledges, stairs, and lifts at any gravity direction, or edit Hull Interior walkable meshes directly. |
+| <img src="docs/pictures/guide/landing-gear.webp" alt="Folding landing gear animation timeline" width="100%" /><br/>**Moving Parts & Turrets**<br/>Build animated doors, ramps, hatches, folding landing gear, and custom turrets with live previews. | <img src="docs/pictures/surface-texturing.webp" alt="Drydock Surface workspace showing a 22-strip trim sheet, 3D face highlighting, and texture palette" width="100%" /><br/>**Surface & Texturing**<br/>Assemble trim sheets, paint layered textures, place decals/lettering, map UVs, and auto-pack the 15-slot palette. |
 
 ## Download
 
-Grab the latest build from **[GitHub Releases](https://github.com/ShadowVolt/drydock-soh/releases/latest)**
+Grab the latest build from **[GitHub Releases](https://github.com/ShadowVolt/drydock-soh/releases/latest)**:
 
 - **Windows (64-bit):** `Drydock-<version>-setup.exe` (per-user installer) or `Drydock-<version>-win.zip` (portable). Builds are unsigned, so Windows SmartScreen may ask for **More info → Run anyway** on first launch.
-- **Linux (64-bit, experimental):** `Drydock-<version>-linux.AppImage` or `Drydock-<version>-linux.tar.gz`.
+- **Linux (64-bit):** `Drydock-<version>-linux.AppImage` or `Drydock-<version>-linux.tar.gz`.
+- **AI / MCP Extension:** `Drydock.mcpb` for Claude Desktop (plus built-in optional Claude Code / Antigravity pane).
 
-Drydock collects no telemetry, logs, or ship files. An optional once-daily GitHub release check can be turned off on the start page or in Preferences.
+Drydock collects no telemetry, logs, or ship files. An optional once-daily GitHub release check (verified with Ed25519 signatures) can be turned off on the start page or in Preferences.
 
 ## Documentation
 
-- **[Getting Started](docs/getting-started.md)** - build and fly a small ship from an empty file (also offline in **Help**).
-- **[Drydock Guide](docs/guide/README.md)** - General reference and [troubleshooting](docs/guide/README.md#problems).
-- **[Development/Building](docs/development.md)** - Rust/WASM core, Electron app, and automated tests.
+- **[Getting Started](docs/getting-started.md)** — build and fly a small ship from an empty file (also available offline in **Help**).
+- **[Drydock Guide](docs/guide/README.md)** — workspace reference and [troubleshooting](docs/guide/README.md#problems).
+- **[Drydock Mods & OSM API 1.2](https://github.com/ShadowVolt/drydock-mods)** — modding SDK, starter templates, schemas, and authoring handbook (also offline in **Help › Mod Authoring Guide**).
+- **[Blender Workflow](docs/blender-workflow.md)** — bringing meshes from Blender into Drydock.
+- **[AI Assistant Pane](docs/claude-pane.md)** — optional built-in Claude Code & Antigravity integration.
+- **[Development / Building](docs/development.md)** — Rust/WASM core, Electron app, packaging, and automated tests.
 
-Sidenote: A lot of the docs present in the repo are here in support of teaching AI what does and doesn't work. Bear with me until I can get it all properly readable later :)
+Sidenote: A lot of the extra docs in `docs/` exist to document exact game rules and invariants for automated workflows. Bear with me while the user-facing docs keep growing!
 
 ## License
 
-Drydock is licensed under the **[MIT License](LICENSE)**. Bundled game assets and ported game rules are under the Shores of Hazeron License; see **[NOTICE](NOTICE)** for full third-party credits and licenses.
+Drydock is licensed under the **[MIT License](LICENSE)**. Bundled game assets and ported game rules are under the Shores of Hazeron License; bundled OpenShores mod loader / kit mod third-party components and all other credits are listed in **[NOTICE](NOTICE)**.
 
-It is an unofficial community tool, which is not affiliated with OpenShores or Hazeron Freehold LLC.
+Drydock is an unofficial community tool and is not affiliated with OpenShores or Hazeron Freehold LLC.
