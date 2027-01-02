@@ -15,7 +15,7 @@
     "test:smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never && node -e \"require('node:fs').copyFileSync('dist/mcpb/Drydock.mcpb', 'release/Drydock.mcpb')\"",
-    "dist:linux": "npm run build && electron-builder --linux --x64 --publish never",
+    "dist:linux": "npm run build && electron-builder --linux AppImage --x64 --publish never && node scripts/pack-linux-tarball.mjs",
     "dist:linux:appimage": "npm run build && electron-builder --linux AppImage --x64 --publish never",
     "release:files": "node scripts/release.mjs",
     "icon": "electron build/icon/render.cjs"

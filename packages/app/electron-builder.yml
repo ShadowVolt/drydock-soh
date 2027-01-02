@@ -59,6 +59,9 @@ asarUnpack:
   - dist/about/**
 npmRebuild: false
 publish: null
+# Static FUSE3 AppImage runtime + zstd SquashFS (no libfuse2 requirement on Ubuntu 24.04+, smaller & faster).
+toolsets:
+  appimage: '1.0.3'
 # signExecutable false: no signing, so winCodeSign (whose extraction fails without symlink rights) is never fetched.
 # The icon and version info are still written into Drydock.exe, by electron-builder's own resource editor.
 # The icons come from build/icon (npm run icon rebuilds them).
@@ -88,10 +91,10 @@ nsis:
   deleteAppDataOnUninstall: false
   artifactName: ${productName}-${version}-setup.${ext}
 linux:
+  # dist:linux packs Drydock-<version>-linux.tar.gz from release/linux-unpacked via scripts/pack-linux-tarball.mjs
+  # (parallel pigz, ~2s) instead of electron-builder's tar.gz target (single-threaded 7za -mx=9, ~10 min).
   target:
     - target: AppImage
-      arch: x64
-    - target: tar.gz
       arch: x64
   category: Graphics
   icon: build/icon/png

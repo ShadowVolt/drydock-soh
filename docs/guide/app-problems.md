@@ -30,7 +30,7 @@ Try **Help › Check for Updates…** again later. If it still fails, download a
 
 - **Wayland (native):** Drydock enables Electron Ozone auto-detection (`--ozone-platform-hint=auto`) and `WaylandWindowDecorations` on Linux unless overridden by `--ozone-platform`, `--ozone-platform-hint`, or `ELECTRON_OZONE_PLATFORM_HINT`. Windows map before maximizing, AppImage environment variables are stripped when launching OpenShores, and Preview falls back cleanly from unadjusted-movement pointer lock when rejected.
 - **XWayland fallback:** If your Wayland compositor lacks pointer-constraint support for OpenShores, turn on **Use XWayland (X11)** under **Tools › Mods… › Advanced › Linux Display** (sets `QT_QPA_PLATFORM=xcb`). On compositors that support pointer constraints, `drydock-client` enables native Wayland mouse-look by default (`wayland-mouse-look`).
-- **AppImage:** Install FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04), or launch with `--appimage-extract-and-run`.
+- **AppImage:** Uses the static FUSE 3 AppImage runtime (no `libfuse2` required on Ubuntu 24.04+). If FUSE is unavailable in your environment, launch with `--appimage-extract-and-run`.
 - **tar.gz on Ubuntu 24.04:** Use the AppImage, or launch `./drydock --no-sandbox`.
 
 ## Mods and Play with Mods
