@@ -17,7 +17,26 @@ describe('a new window', () => {
     // Nothing shows before the page is ready to draw.
     expect(calls).toEqual([]);
     ready!();
-    expect(calls).toEqual(['maximize', 'show']);
+    expect(calls).toEqual(process.platform === 'linux' ? ['show', 'maximize'] : ['maximize', 'show']);
+  });
+
+  it('orders show and maximize by platform when passed explicitly', () => {
+    const run = (platform: NodeJS.Platform): string[] => {
+      const calls: string[] = [];
+      let ready: (() => void) | null = null;
+      showMaximized(
+        {
+          once: (ev, f) => { expect(ev).toBe('ready-to-show'); ready = f; },
+          maximize: () => calls.push('maximize'),
+          show: () => calls.push('show'),
+        },
+        platform,
+      );
+      ready!();
+      return calls;
+    };
+    expect(run('win32')).toEqual(['maximize', 'show']);
+    expect(run('linux')).toEqual(['show', 'maximize']);
   });
 
   it('keeps a size to go back to when it is restored', () => {

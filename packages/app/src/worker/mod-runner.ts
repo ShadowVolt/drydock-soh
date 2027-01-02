@@ -2152,8 +2152,16 @@ export class ModRunner {
           if (!isSafePackFile(desc.customRigFile)) return 0;
           const osmmBytes = this.resolvePackFile(desc.customPackId, desc.customRigFile);
           if (!osmmBytes || osmmBytes.byteLength === 0 || osmmBytes.byteLength > MAX_ASSET_FILE_BYTES) return 0;
-          const pngName = desc.customRigFile.replace(/\.osmm$/i, '.png');
-          const rawTex = pngName !== desc.customRigFile ? this.resolvePackFile(desc.customPackId, pngName) : undefined;
+          let rawTex: Uint8Array | undefined;
+          if (desc.outfitTexFile.length > 0) {
+            if (isSafePackFile(desc.outfitTexFile)) {
+              const texPack = desc.outfitPackId.length > 0 ? desc.outfitPackId : desc.customPackId;
+              rawTex = this.resolvePackFile(texPack, desc.outfitTexFile);
+            }
+          } else {
+            const pngName = desc.customRigFile.replace(/\.osmm$/i, '.png');
+            rawTex = pngName !== desc.customRigFile ? this.resolvePackFile(desc.customPackId, pngName) : undefined;
+          }
           const textureBytes = rawTex && rawTex.byteLength > 0 && rawTex.byteLength <= MAX_ASSET_FILE_BYTES ? rawTex.slice() : null;
           const handle = this.nextArchetypeHandle++;
           this.archetypes.add(handle);

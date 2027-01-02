@@ -56,6 +56,7 @@ export interface RegisteredModelRig extends ModelRigSummary {
   readonly source: ModFeatureSource;
   readonly meshes?: Readonly<Record<string, Uint8Array>>;
   readonly textures?: Readonly<Record<string, Uint8Array>>;
+  readonly clips?: Readonly<Record<string, Uint8Array>>;
 }
 
 export interface CustomTagMatcher {
@@ -517,6 +518,7 @@ export class ModFeatureRegistry {
           source: modelEntry.source,
           ...(modelEntry.meshes ? { meshes: modelEntry.meshes } : {}),
           ...(modelEntry.textures ? { textures: modelEntry.textures } : {}),
+          ...(modelEntry.clips ? { clips: modelEntry.clips } : {}),
         };
         modelRigs.push(rigEntry);
         byId.set(key, rigEntry);

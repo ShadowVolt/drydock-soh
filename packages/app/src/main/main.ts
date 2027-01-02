@@ -95,7 +95,7 @@ import { TabWindows } from './tab-windows';
 import { asWin, TabModel, type TabId, type WinId } from './tabs';
 import { guardPids, isAlive, watchLauncher } from './test-watch';
 import { WindowFiles } from './window-files';
-import { bringForward } from './window-show';
+import { applyLinuxWaylandSwitches, bringForward } from './window-show';
 import { windowTitle, WindowRegistry } from './windows';
 import { startPinned, workersIntact, type PinnedWorker } from './worker-pins';
 
@@ -109,6 +109,9 @@ app.setName(FOLDER_NAME);
 // Before any window: without it Windows groups the windows under Electron's id, and the taskbar's right-click shows
 // "Electron" and Electron's icon.
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+applyLinuxWaylandSwitches(process.platform, process.argv, process.env, (name, value) =>
+  value === undefined ? app.commandLine.appendSwitch(name) : app.commandLine.appendSwitch(name, value),
+);
 const testUserData = process.env['DRYDOCK_USER_DATA'];
 if (testUserData) app.setPath('userData', testUserData);
 
@@ -1611,6 +1614,8 @@ function start(): void {
       servers: ms.servers,
       ...(ms.displayOwners && Object.keys(ms.displayOwners).length > 0 ? { displayOwners: ms.displayOwners } : {}),
       ...(ms.hideUnnamedSystems ? { hideUnnamedSystems: true } : {}),
+      platform: process.platform,
+      ...(ms.useXwayland ? { useXwayland: true } : {}),
       logLines,
     };
   });
@@ -1772,6 +1777,7 @@ function start(): void {
       bundledKitDir: modsExtraDirs().kit,
       libraryHookDir: settings.read().libraryHookDir,
       allowWithoutMods,
+      useXwayland: cur.useXwayland === true,
     });
     return {
       launched: result.launched,
@@ -1951,6 +1957,27 @@ function start(): void {
         {
           ...restCur,
           ...(hide ? { hideUnnamedSystems: true } : {}),
+        },
+        dir,
+      );
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle(MODS_CHANNELS.setUseXwayland, async (e, useXwayland: unknown) => {
+    requireAppOrShell(e);
+    if (typeof useXwayland !== 'boolean') {
+      return { ok: false, reason: 'Expected boolean.' };
+    }
+    try {
+      const dir = managedModsDir();
+      const cur = await readManagedSettings(dir);
+      const { useXwayland: _dropXwayland, ...restCur } = cur;
+      await writeManagedSettings(
+        {
+          ...restCur,
+          ...(useXwayland ? { useXwayland: true } : {}),
         },
         dir,
       );

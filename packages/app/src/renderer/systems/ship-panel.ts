@@ -8,6 +8,7 @@ import { op, type ShipPage } from '@drydock-soh/core-rs';
 import { TEXT } from '../../shared/text';
 import { el, setText } from './dom';
 import { holdsTyped, typedChanged } from '../typed-field';
+import { clampCrewCount, NPC_CREW_MAX, NPC_CREW_MIN } from './ship-crew-override';
 import { groupDigits } from './volume-rows';
 
 export interface ShipPanelDeps {
@@ -17,6 +18,8 @@ export interface ShipPanelDeps {
   preview(patch: api.DesignPropertiesPatch | null): void;
   /** The design's minimum quality, a field of this section with its line of help. */
   readonly minQuality: readonly HTMLElement[];
+  /** Sets (`0..120`) or clears (`null` = Auto) the ship-wide NPC crew override in one undo step. */
+  setNpcCrew?(count: number | null): Promise<void>;
 }
 
 interface Choice { readonly button: HTMLButtonElement; readonly figures: HTMLElement; readonly trouble: HTMLElement }
@@ -32,11 +35,16 @@ export class ShipPanel {
   private readonly instead = el('button', 'ship-instead');
   private readonly landing = el('select', 'ship-landing');
   private readonly orbit = el('select', 'ship-orbit');
+  private readonly npcCrew = el('input', 'ship-npc-crew');
+  private readonly npcCrewAuto = el('button', 'ship-crew-auto', TEXT.shipPage.npcCrewAuto);
   private page: ShipPage | null = null;
+  private npcCrewValue: number | null = null;
   /** A field holds something typed that the design hasn't got: a name the game wouldn't take. It stays until it is put right or Esc. */
   private typedName = false;
   /** Something is typed in the description since it was last left. */
   private typedDescription = false;
+  /** Something is typed in the NPC crew field since it was last left. */
+  private typedNpcCrew = false;
 
   constructor(private readonly deps: ShipPanelDeps) {
     const t = TEXT.shipPage;
@@ -91,6 +99,53 @@ export class ShipPanel {
     this.landing.title = t.landingTip;
     this.orbit.title = t.orbitTip;
 
+    this.npcCrew.type = 'number';
+    this.npcCrew.id = 'ship-npc-crew';
+    this.npcCrew.min = String(NPC_CREW_MIN);
+    this.npcCrew.max = String(NPC_CREW_MAX);
+    this.npcCrew.step = '1';
+    this.npcCrew.placeholder = t.npcCrewAuto;
+    this.npcCrew.title = t.npcCrewTip;
+    this.npcCrew.addEventListener('input', () => void (this.typedNpcCrew = true));
+    this.npcCrew.addEventListener('blur', () => void (this.typedNpcCrew = false));
+    this.npcCrew.addEventListener('change', () => {
+      this.typedNpcCrew = false;
+      void this.commitNpcCrewInput();
+    });
+    this.npcCrew.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter') this.npcCrew.blur();
+      else if (e.key === 'Escape') this.putBackNpcCrew();
+    });
+    holdsTyped(this.npcCrew, () => {
+      if (!this.typedNpcCrew || this.page === null) return false;
+      const parsed = this.parseNpcCrewInput();
+      return parsed !== 'invalid' && parsed !== this.npcCrewValue;
+    });
+
+    this.npcCrewAuto.type = 'button';
+    this.npcCrewAuto.title = t.npcCrewTip;
+    this.npcCrewAuto.setAttribute('aria-pressed', 'true');
+    this.npcCrewAuto.addEventListener('mousedown', () => {
+      const saved = this.npcCrewValue === null ? '' : String(this.npcCrewValue);
+      if (this.typedNpcCrew || this.npcCrew.value !== saved) {
+        this.typedNpcCrew = false;
+        this.npcCrew.value = saved;
+        typedChanged();
+      }
+    });
+    this.npcCrewAuto.addEventListener('click', () => {
+      if (this.npcCrewValue !== null || this.npcCrew.value !== '') {
+        this.typedNpcCrew = false;
+        void this.commitNpcCrew(null);
+      }
+    });
+
+    const npcCrewRow = el('div', 'ship-crew-row');
+    npcCrewRow.title = t.npcCrewTip;
+    const npcCrewLabel = el('label', 'quality-name', t.npcCrew);
+    npcCrewLabel.setAttribute('for', this.npcCrew.id);
+    npcCrewRow.append(npcCrewLabel, this.npcCrewAuto, this.npcCrew);
+
     this.element.append(
       el('h3', '', t.head),
       this.row(t.name, this.name), this.nameTrouble,
@@ -99,6 +154,7 @@ export class ShipPanel {
       el('h4', '', t.streamlining), streamlinings,
       this.row(t.landing, this.landing), this.row(t.orbit, this.orbit),
       ...deps.minQuality,
+      npcCrewRow,
     );
   }
 
@@ -113,14 +169,28 @@ export class ShipPanel {
   reset(): void {
     this.typedName = false;
     this.typedDescription = false;
+    this.typedNpcCrew = false;
+    this.npcCrewValue = null;
+    this.npcCrew.value = '';
+    this.npcCrewAuto.setAttribute('aria-pressed', 'true');
     this.draw(null);
     typedChanged();
   }
 
-  draw(page: ShipPage | null): void {
+  /** Shows the design's ship-wide NPC crew count override (`0..120`), or `null` for Auto. */
+  drawNpcCrew(count: number | null): void {
+    this.npcCrewValue = count;
+    this.npcCrewAuto.setAttribute('aria-pressed', String(count === null));
+    if (!this.typedNpcCrew && document.activeElement !== this.npcCrew) {
+      this.npcCrew.value = count === null ? '' : String(count);
+    }
+  }
+
+  draw(page: ShipPage | null, npcCrew?: number | null): void {
     const t = TEXT.shipPage;
     this.page = page;
     this.element.hidden = page === null;
+    if (npcCrew !== undefined) this.drawNpcCrew(npcCrew);
     if (!page) return;
     if (!this.typedName && document.activeElement !== this.name) this.name.value = page.name;
     if (document.activeElement !== this.description) this.description.value = page.description;
@@ -159,6 +229,42 @@ export class ShipPanel {
     else this.typedDescription = false;
     this.sayName();
     field.blur();
+    typedChanged();
+  }
+
+  private putBackNpcCrew(): void {
+    this.typedNpcCrew = false;
+    this.npcCrew.value = this.npcCrewValue === null ? '' : String(this.npcCrewValue);
+    this.npcCrew.blur();
+    typedChanged();
+  }
+
+  private parseNpcCrewInput(): number | null | 'invalid' {
+    const raw = this.npcCrew.value.trim();
+    if (raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 'invalid';
+    return clampCrewCount(n);
+  }
+
+  private async commitNpcCrewInput(): Promise<void> {
+    const parsed = this.parseNpcCrewInput();
+    if (parsed === 'invalid') {
+      this.npcCrew.value = this.npcCrewValue === null ? '' : String(this.npcCrewValue);
+      return;
+    }
+    if (parsed === this.npcCrewValue) {
+      this.npcCrew.value = parsed === null ? '' : String(parsed);
+      return;
+    }
+    await this.commitNpcCrew(parsed);
+  }
+
+  private async commitNpcCrew(next: number | null): Promise<void> {
+    if (!this.deps.setNpcCrew) return;
+    await this.deps.setNpcCrew(next);
+    this.npcCrew.value = this.npcCrewValue === null ? '' : String(this.npcCrewValue);
+    this.npcCrewAuto.setAttribute('aria-pressed', String(this.npcCrewValue === null));
     typedChanged();
   }
 

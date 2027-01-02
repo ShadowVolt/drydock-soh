@@ -7,6 +7,8 @@
 // (sphere, cone, pin, box). Uses theme.ts tokens exclusively (no raw hex literals).
 import * as THREE from 'three';
 import * as api from '@drydock-soh/core/api';
+import { MAX_OSMM_JOINTS } from '../../shared/mods/limits';
+import { parseOsma, type OsmaClipData } from '../../shared/mods/osma';
 import type {
   ModAxisValue,
   ModGizmoKind,
@@ -16,7 +18,17 @@ import type {
   SystemMarkerKey,
 } from '../../shared/mods/protocol';
 import type { ModFeatureRegistry, RegisteredModelRig } from '../mods/feature-registry';
-import { computeOsmmBounds, tryParseOsmm } from '../mods/osmm-mesh';
+import { computeOsmmBounds, parseOsmmAny, type OsmmV2MeshData } from '../mods/osmm-mesh';
+import {
+  createRigTrack,
+  evaluateCustomRigSkin,
+  resolveRigPlayback,
+  sampleRigTrackForNode,
+  skinRigGeometry,
+  stepRigTrack,
+  type ResolvedRigPlayback,
+  type RigTrackState,
+} from '../mods/rig-player';
 import { parseGroupTags, type ParsedAnimTag, type ParsedGroup } from '../mods/tag-codec';
 import { VIEW_COLOURS } from '../theme';
 import { partRows, type PartRow } from './part-rows';
@@ -809,7 +821,122 @@ interface AnimatedRigNode {
   readonly baseMatrix: THREE.Matrix4;
   readonly pivot: readonly [number, number, number];
   readonly anim: ModMotionInput;
-  readonly trigger: ModTriggerValue;
+  readonly rigTrigger: ModTriggerValue;
+  readonly nodeTrigger: ModTriggerValue;
+  weight: number;
+  phase: number;
+}
+
+interface AnimatedSkeletalNode {
+  readonly nodeIndex: number;
+  readonly rigData: OsmmV2MeshData;
+  readonly posAttr: THREE.BufferAttribute;
+  readonly nrmAttr: THREE.BufferAttribute;
+  readonly posBuf: Float32Array;
+  readonly nrmBuf: Float32Array;
+}
+
+interface AnimatedSkeletalRig {
+  readonly resolved: ResolvedRigPlayback;
+  readonly rigTrigger: ModTriggerValue;
+  readonly nodes: readonly AnimatedSkeletalNode[];
+  track: RigTrackState;
+}
+
+interface CachedOsmmEntry {
+  readonly version: 1 | 2;
+  readonly geo: THREE.BufferGeometry;
+  readonly boundsMin: readonly [number, number, number];
+  readonly boundsMax: readonly [number, number, number];
+  readonly rigData?: OsmmV2MeshData;
+}
+
+function isDeployMotion(anim: ModMotionInput, trigger: ModTriggerValue): boolean {
+  return (anim.motion === 'hinge' || anim.motion === 'slide') && trigger !== 'always';
+}
+
+function stepStatefulMotion(
+  anim: ModMotionInput,
+  trigger: ModTriggerValue,
+  active: boolean,
+  dt: number,
+  state: { weight: number; phase: number },
+): { moving: boolean; op: THREE.Matrix4 } {
+  const op = new THREE.Matrix4();
+  if (isDeployMotion(anim, trigger)) {
+    const rate = Math.max(0.1, anim.speedTenths * 0.1);
+    let u = state.phase + (active ? rate : -rate) * dt;
+    if (u < 0) u = 0;
+    if (u > 1) u = 1;
+    state.phase = u;
+    state.weight = u;
+    const e = u * u * (3 - 2 * u);
+    if (anim.motion === 'hinge') {
+      op.copy(makeAxisRotationMatrix(anim.axis, anim.rangeTenths * 0.1 * e * DEG_TO_RAD));
+    } else {
+      const d = anim.rangeTenths * 0.1 * e;
+      op.makeTranslation(
+        anim.axis === 'x' ? d : 0,
+        anim.axis === 'y' ? d : 0,
+        anim.axis === 'z' ? d : 0,
+      );
+    }
+    if (!active && u <= 0.0005) {
+      state.phase = 0;
+      state.weight = 0;
+      return { moving: false, op: new THREE.Matrix4() };
+    }
+    return { moving: true, op };
+  }
+
+  const alpha = 1 - Math.exp(-dt * EASE_RATE);
+  const target = active ? 1 : 0;
+  state.weight += (target - state.weight) * alpha;
+
+  let moving = false;
+  if (anim.motion === 'spin') {
+    if (active) {
+      state.phase = (state.phase + anim.speedTenths * state.weight * dt) % 360;
+      moving = true;
+    } else {
+      let err = (((state.phase + 180) % 360) + 360) % 360 - 180;
+      err *= 1 - alpha;
+      state.phase = err;
+      if (state.weight < 0.002 && Math.abs(state.phase) < 0.05) {
+        state.weight = 0;
+        state.phase = 0;
+      } else {
+        moving = true;
+      }
+    }
+    op.copy(makeAxisRotationMatrix(anim.axis, state.phase * DEG_TO_RAD));
+  } else {
+    const cycPerSec = anim.speedTenths * 0.1;
+    if (active) {
+      state.phase = (state.phase + cycPerSec * state.weight * dt) % 1000;
+      moving = true;
+    } else if (state.weight < 0.002) {
+      state.weight = 0;
+      state.phase = 0;
+    } else {
+      moving = true;
+    }
+    const s = Math.sin(state.phase * 2 * Math.PI) * state.weight;
+    if (anim.motion === 'hinge') {
+      op.copy(makeAxisRotationMatrix(anim.axis, anim.rangeTenths * 0.1 * s * DEG_TO_RAD));
+    } else if (anim.motion === 'slide' || anim.motion === 'bob') {
+      const d = anim.rangeTenths * 0.1 * s;
+      op.makeTranslation(
+        anim.axis === 'x' ? d : 0,
+        anim.axis === 'y' ? d : 0,
+        anim.axis === 'z' ? d : 0,
+      );
+    } else if (anim.motion === 'pulse') {
+      const sc = 1 + anim.rangeTenths * 0.001 * s;
+      op.makeScale(sc, sc, sc);
+    }
+  }
+  return { moving, op };
 }
 
 interface AnimatedPartEntry {
@@ -833,7 +960,9 @@ function disposeObjectTree(root: THREE.Object3D, skipTextures?: ReadonlySet<THRE
       geometry?: THREE.BufferGeometry;
       material?: THREE.Material | THREE.Material[];
     };
-    anyObj.geometry?.dispose();
+    if (!obj.userData?.['sharedOsmmGeo']) {
+      anyObj.geometry?.dispose();
+    }
     const mats = Array.isArray(anyObj.material)
       ? anyObj.material
       : anyObj.material
@@ -867,7 +996,10 @@ export class ModOverlays {
   private readonly showFallbackParts = new Set<number>();
   private readonly animatedParts: AnimatedPartEntry[] = [];
   private readonly animatedRigNodes: AnimatedRigNode[] = [];
-  private readonly osmmGeoCache = new Map<string, { geo: THREE.BufferGeometry; boundsMin: readonly [number, number, number]; boundsMax: readonly [number, number, number] }>();
+  private readonly animatedSkeletalRigs: AnimatedSkeletalRig[] = [];
+  private readonly skinScratch = new Float32Array(MAX_OSMM_JOINTS * 12);
+  private readonly osmmGeoCache = new Map<string, CachedOsmmEntry>();
+  private readonly osmaClipCache = new Map<string, OsmaClipData | null>();
   private readonly rigTextureCache = new Map<string, CachedTextureEntry>();
   private readonly sharedRigTextures = new Set<THREE.Texture>();
   private lastScene: ShipScene | null = null;
@@ -911,8 +1043,14 @@ export class ModOverlays {
         entry.proxyGroup.matrixWorldNeedsUpdate = true;
       }
       for (const node of this.animatedRigNodes) {
+        node.weight = 0;
+        node.phase = 0;
         node.pivotGroup.matrix.copy(node.baseMatrix);
         node.pivotGroup.matrixWorldNeedsUpdate = true;
+      }
+      for (const skel of this.animatedSkeletalRigs) {
+        skel.track = createRigTrack();
+        this.applySkeletalRestPose(skel);
       }
     }
     this.opts.invalidate?.();
@@ -1008,74 +1146,41 @@ export class ModOverlays {
     const dt = Math.min(0.25, Math.max(0, dtSeconds));
     if (dt === 0) return false;
 
-    const alpha = 1 - Math.exp(-dt * EASE_RATE);
     let anyMoving = false;
 
     for (const entry of this.animatedParts) {
       const active = evalModTrigger(entry.trigger, this.triggerState);
-      const target = active ? 1 : 0;
-      entry.weight += (target - entry.weight) * alpha;
-
-      let op = new THREE.Matrix4();
-      if (entry.anim.motion === 'spin') {
-        if (active) {
-          entry.phase = (entry.phase + entry.anim.speedTenths * entry.weight * dt) % 360;
-          anyMoving = true;
-        } else {
-          let err = ((entry.phase + 180) % 360 + 360) % 360 - 180;
-          err *= 1 - alpha;
-          entry.phase = err;
-          if (entry.weight < 0.002 && Math.abs(entry.phase) < 0.05) {
-            entry.weight = 0;
-            entry.phase = 0;
-          } else {
-            anyMoving = true;
-          }
-        }
-        op = makeAxisRotationMatrix(entry.anim.axis, entry.phase * DEG_TO_RAD);
-      } else {
-        const cycPerSec = entry.anim.speedTenths * 0.1;
-        if (active) {
-          entry.phase = (entry.phase + cycPerSec * entry.weight * dt) % 1000;
-          anyMoving = true;
-        } else if (entry.weight < 0.002) {
-          entry.weight = 0;
-          entry.phase = 0;
-        } else {
-          anyMoving = true;
-        }
-        const s = Math.sin(entry.phase * 2 * Math.PI) * entry.weight;
-        if (entry.anim.motion === 'hinge') {
-          op = makeAxisRotationMatrix(entry.anim.axis, entry.anim.rangeTenths * 0.1 * s * DEG_TO_RAD);
-        } else if (entry.anim.motion === 'slide' || entry.anim.motion === 'bob') {
-          const d = entry.anim.rangeTenths * 0.1 * s;
-          op.makeTranslation(
-            entry.anim.axis === 'x' ? d : 0,
-            entry.anim.axis === 'y' ? d : 0,
-            entry.anim.axis === 'z' ? d : 0,
-          );
-        } else if (entry.anim.motion === 'pulse') {
-          const sc = 1 + entry.anim.rangeTenths * 0.001 * s;
-          op.makeScale(sc, sc, sc);
-        }
-      }
-
+      const { moving, op } = stepStatefulMotion(entry.anim, entry.trigger, active, dt, entry);
+      if (moving) anyMoving = true;
       entry.proxyGroup.matrix.copy(buildPivotMatrix(entry.basePivot, op));
       entry.proxyGroup.matrixWorldNeedsUpdate = true;
     }
 
     for (const node of this.animatedRigNodes) {
-      const active = evalModTrigger(node.trigger, this.triggerState);
-      if (!active) {
-        node.pivotGroup.matrix.copy(node.baseMatrix);
-        node.pivotGroup.matrixWorldNeedsUpdate = true;
-        continue;
-      }
-      anyMoving = true;
-      const nowSec = performance.now() * 0.001;
-      const xform = computeModMotionTransform(node.anim, nowSec, true, node.pivot);
-      node.pivotGroup.matrix.copy(node.baseMatrix).multiply(xform.matrix);
+      const active =
+        evalModTrigger(node.rigTrigger, this.triggerState) &&
+        evalModTrigger(node.nodeTrigger, this.triggerState);
+      const { moving, op } = stepStatefulMotion(node.anim, node.nodeTrigger, active, dt, node);
+      if (moving) anyMoving = true;
+      node.pivotGroup.matrix.copy(node.baseMatrix).multiply(buildPivotMatrix(node.pivot, op));
       node.pivotGroup.matrixWorldNeedsUpdate = true;
+    }
+
+    for (const skel of this.animatedSkeletalRigs) {
+      const rigActive = evalModTrigger(skel.rigTrigger, this.triggerState);
+      const wasBegun = skel.track.hasBegun;
+      const moving = stepRigTrack(
+        skel.resolved.plays,
+        skel.track,
+        dt,
+        rigActive,
+        skel.rigTrigger !== 'always',
+        (trig) => evalModTrigger(trig, this.triggerState),
+      );
+      if (moving || !wasBegun) {
+        if (moving) anyMoving = true;
+        this.applySkeletalTrackPose(skel);
+      }
     }
 
     if (anyMoving) this.opts.invalidate?.();
@@ -1089,6 +1194,7 @@ export class ModOverlays {
     this.clearChildren();
     for (const entry of this.osmmGeoCache.values()) entry.geo.dispose();
     this.osmmGeoCache.clear();
+    this.osmaClipCache.clear();
     for (const entry of this.rigTextureCache.values()) {
       entry.texture.dispose();
       entry.bitmap?.close();
@@ -1101,6 +1207,7 @@ export class ModOverlays {
   private clearChildren(): void {
     this.animatedParts.length = 0;
     this.animatedRigNodes.length = 0;
+    this.animatedSkeletalRigs.length = 0;
     for (const child of [...this.group.children]) {
       disposeObjectTree(child, this.sharedRigTextures);
       this.group.remove(child);
@@ -1303,9 +1410,12 @@ export class ModOverlays {
     rigGroup.userData = { partId, gizmoKind: 'model', packId, rigId };
 
     const nodeGroups = new Map<string, THREE.Group>();
+    const nodeV2Meshes: (OsmmV2MeshData | null)[] = new Array(rig.rig.nodes.length).fill(null);
+    const skeletalNodes: AnimatedSkeletalNode[] = [];
     let anyMeshLoaded = false;
 
-    for (const node of rig.rig.nodes) {
+    for (let nodeIndex = 0; nodeIndex < rig.rig.nodes.length; nodeIndex++) {
+      const node = rig.rig.nodes[nodeIndex]!;
       const offsetGroup = new THREE.Group();
       const ox = node.offset?.[0] ?? 0;
       const oy = node.offset?.[1] ?? 0;
@@ -1328,7 +1438,12 @@ export class ModOverlays {
           meshBoundsMin = cachedGeo.boundsMin;
           meshBoundsMax = cachedGeo.boundsMax;
 
-          const tex = node.texture ? this.getOrCreateRigTexture(packId, node.texture, rig) : null;
+          const fallbackTexFile =
+            cachedGeo.version === 2 && !node.texture && /\.osmm$/i.test(node.mesh)
+              ? node.mesh.replace(/\.osmm$/i, '.png')
+              : undefined;
+          const texFile = node.texture ?? fallbackTexFile;
+          const tex = texFile ? this.getOrCreateRigTexture(packId, texFile, rig) : null;
           const emissive = Math.max(0, Math.min(4, node.emissive ?? 0));
           const mat = new THREE.MeshBasicMaterial({
             color: tex ? makeColor(VIEW_COLOURS.textureTint) : makeColor(VIEW_COLOURS.game.hullVoid),
@@ -1337,9 +1452,32 @@ export class ModOverlays {
             transparent: emissive > 0.5,
             opacity: emissive > 0.5 ? 0.92 : 1.0,
           });
-          const mesh = new THREE.Mesh(cachedGeo.geo, mat);
-          mesh.userData = { sharedOsmmGeo: true };
-          pivotGroup.add(mesh);
+          if (cachedGeo.version === 2 && cachedGeo.rigData) {
+            nodeV2Meshes[nodeIndex] = cachedGeo.rigData;
+            const posBuf = cachedGeo.rigData.positions.slice();
+            const nrmBuf = cachedGeo.rigData.normals.slice();
+            const posAttr = new THREE.BufferAttribute(posBuf, 3);
+            const nrmAttr = new THREE.BufferAttribute(nrmBuf, 3);
+            const skelGeo = new THREE.BufferGeometry();
+            skelGeo.setAttribute('position', posAttr);
+            skelGeo.setAttribute('normal', nrmAttr);
+            skelGeo.setAttribute('uv', new THREE.BufferAttribute(cachedGeo.rigData.uvs, 2));
+            skelGeo.setIndex(new THREE.BufferAttribute(cachedGeo.rigData.indices, 1));
+            const mesh = new THREE.Mesh(skelGeo, mat);
+            pivotGroup.add(mesh);
+            skeletalNodes.push({
+              nodeIndex,
+              rigData: cachedGeo.rigData,
+              posAttr,
+              nrmAttr,
+              posBuf,
+              nrmBuf,
+            });
+          } else {
+            const mesh = new THREE.Mesh(cachedGeo.geo, mat);
+            mesh.userData = { sharedOsmmGeo: true };
+            pivotGroup.add(mesh);
+          }
         }
       }
 
@@ -1354,10 +1492,13 @@ export class ModOverlays {
           anim: {
             motion: node.motion.kind,
             axis,
-            speedTenths: Math.round((node.motion.speed ?? 1) * (node.motion.kind === 'spin' ? 1 : 10)),
+            speedTenths: Math.round((node.motion.speed ?? 1) * 10),
             rangeTenths: Math.round((node.motion.range ?? 1) * 10),
           },
-          trigger: node.motion.trigger ?? trigger,
+          rigTrigger: trigger,
+          nodeTrigger: node.motion.trigger ?? 'always',
+          weight: 0,
+          phase: 0,
         });
       }
 
@@ -1365,6 +1506,25 @@ export class ModOverlays {
       if (parentGroup) parentGroup.add(offsetGroup);
       else rigGroup.add(offsetGroup);
       nodeGroups.set(node.name, pivotGroup);
+    }
+
+    if (skeletalNodes.length > 0) {
+      const parsedClips = new Map<string, OsmaClipData>();
+      if (rig.clips) {
+        for (const [clipFile, bytes] of Object.entries(rig.clips)) {
+          const parsed = this.getOrParseOsmaClip(packId, clipFile, bytes);
+          if (parsed) parsedClips.set(clipFile, parsed);
+        }
+      }
+      const resolved = resolveRigPlayback(rig.rig, nodeV2Meshes, parsedClips);
+      const skel: AnimatedSkeletalRig = {
+        resolved,
+        rigTrigger: trigger,
+        nodes: skeletalNodes,
+        track: createRigTrack(),
+      };
+      this.applySkeletalRestPose(skel);
+      this.animatedSkeletalRigs.push(skel);
     }
 
     if (!anyMeshLoaded) {
@@ -1427,25 +1587,72 @@ export class ModOverlays {
     this.group.add(g);
   }
 
+  private applySkeletalRestPose(skel: AnimatedSkeletalRig): void {
+    for (const node of skel.nodes) {
+      evaluateCustomRigSkin(node.rigData, undefined, 0, undefined, 0, 0, this.skinScratch);
+      skinRigGeometry(node.rigData, this.skinScratch, node.posBuf, node.nrmBuf);
+      node.posAttr.needsUpdate = true;
+      node.nrmAttr.needsUpdate = true;
+    }
+  }
+
+  private applySkeletalTrackPose(skel: AnimatedSkeletalRig): void {
+    for (const node of skel.nodes) {
+      const sample = sampleRigTrackForNode(skel.resolved, node.nodeIndex, skel.track);
+      evaluateCustomRigSkin(
+        node.rigData,
+        sample.clipA,
+        sample.phaseA,
+        sample.clipB,
+        sample.phaseB,
+        sample.blend,
+        this.skinScratch,
+      );
+      skinRigGeometry(node.rigData, this.skinScratch, node.posBuf, node.nrmBuf);
+      node.posAttr.needsUpdate = true;
+      node.nrmAttr.needsUpdate = true;
+    }
+  }
+
+  private getOrParseOsmaClip(packId: string, file: string, bytes: Uint8Array): OsmaClipData | null {
+    const key = `${packId}:${file}`;
+    if (this.osmaClipCache.has(key)) return this.osmaClipCache.get(key) ?? null;
+    let parsed: OsmaClipData | null = null;
+    try {
+      parsed = parseOsma(bytes);
+    } catch {
+      parsed = null;
+    }
+    this.osmaClipCache.set(key, parsed);
+    return parsed;
+  }
+
   private getOrCreateOsmmGeometry(
     packId: string,
     rigId: string,
     file: string,
     bytes: Uint8Array,
-  ): { geo: THREE.BufferGeometry; boundsMin: readonly [number, number, number]; boundsMax: readonly [number, number, number] } | null {
+  ): CachedOsmmEntry | null {
     const key = `${packId}:${rigId}:${file}`;
     const existing = this.osmmGeoCache.get(key);
     if (existing) return existing;
 
-    const parsed = tryParseOsmm(bytes);
-    if (!parsed) return null;
+    let parsed: ReturnType<typeof parseOsmmAny>;
+    try {
+      parsed = parseOsmmAny(bytes);
+    } catch {
+      return null;
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(parsed.positions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(parsed.normals, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(parsed.uvs, 2));
     geo.setIndex(new THREE.BufferAttribute(parsed.indices, 1));
     const bounds = computeOsmmBounds(parsed.positions);
-    const entry = { geo, boundsMin: bounds.min, boundsMax: bounds.max };
+    const entry: CachedOsmmEntry =
+      parsed.version === 2
+        ? { version: 2, geo, boundsMin: bounds.min, boundsMax: bounds.max, rigData: parsed }
+        : { version: 1, geo, boundsMin: bounds.min, boundsMax: bounds.max };
     this.osmmGeoCache.set(key, entry);
     return entry;
   }

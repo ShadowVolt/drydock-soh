@@ -69,6 +69,7 @@ import {
   type ModelNodeLightDef,
   type ModelNodeMotionDef,
   type ModelPackDef,
+  type ModelRigClipDef,
   type ModelRigDef,
   type ModelRigSummary,
 } from '../shared/mods/protocol';
@@ -85,7 +86,7 @@ export const TRUSTED_MOD_KEYS: readonly TrustedModKey[] = Object.freeze([
     hex: 'b603f50ebdfcd2171be3e8fa78d58039d4389d2a85380bb85a972ad1c44d898d4755bc46ac008a4c1b9f8efb4314a7b8d1ee3b5a96df4053bbfea93513ef23bb',
   },
   {
-    label: 'openshores-hooks',
+    label: 'crazykristi drydock mods',
     hex: 'd7c5b462e7941138309df63d65c4bd538e5cb11f1fd3da3f5462296b3d01043414be895415a2b35b96cb40a2363b7d0ef4fbff15386ae2673a2a738a1938f08b',
   },
 ]);
@@ -111,6 +112,12 @@ const HEX6_RE = /^[0-9a-fA-F]{6}$/;
 const FEATURE_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const PARAM_ID_RE = /^[a-z][a-z0-9_-]{0,23}$/;
 const NODE_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const MODEL_CLIP_NAME_RE = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+const MAX_CLIPS_PER_RIG = 64;
+const MAX_OSMM_JOINTS_MAIN = 64;
+const MAX_OSMM_RIG_TRIS_MAIN = 50_000;
+const OSMM_JOINT_RECORD_BYTES_MAIN = 124;
+const MODEL_CLIP_KEYS = new Set(['name', 'trigger', 'speed', 'loop']);
 const MAX_OBJECTS = 64;
 const MAX_BEHAVIORS = 64;
 const MAX_PARAMS = 16;
@@ -558,6 +565,13 @@ export function readManifest(text: string): ModManifest | string {
   const preview = raw['preview'];
   if (preview !== null && (typeof preview !== 'string' || !FILE_RE.test(preview))) return 'invalid preview';
 
+  let wasm: string | null | undefined;
+  if (raw['wasm'] !== undefined) {
+    const w = raw['wasm'];
+    if (w !== null && (typeof w !== 'string' || !FILE_RE.test(w))) return 'invalid wasm';
+    wasm = w;
+  }
+
   const rawOptions = raw['options'];
   if (!Array.isArray(rawOptions) || rawOptions.length > 32) return 'invalid options';
   const options: ModOption[] = [];
@@ -664,11 +678,14 @@ export function readManifest(text: string): ModManifest | string {
     if (native !== null) return 'assets pack must set native to null';
     if (nativeLinux !== undefined && nativeLinux !== null) return 'assets pack must omit native_linux or set it to null';
     if (preview !== null) return 'assets pack must set preview to null';
+    if (wasm !== undefined && wasm !== null) return 'assets pack must omit wasm or set it to null';
     if (uses.length > 0) return 'assets pack must have empty uses';
     if (Array.isArray(raw['objects']) && raw['objects'].length > 0) return 'assets pack cannot declare objects';
     if (Array.isArray(raw['behaviors']) && raw['behaviors'].length > 0) return 'assets pack cannot declare behaviors';
-  } else if (native === null && !nativeLinux) {
-    return 'mod must specify native or native_linux';
+  } else if (seenUses.has('mixins')) {
+    if (native === null && !nativeLinux) return 'mixin mod must specify native or native_linux';
+  } else if (native === null && !nativeLinux && !wasm && preview === null) {
+    return 'mod must specify native, native_linux, wasm, or preview';
   }
 
   if (packType === 'models' && !MODEL_PACK_ID_RE.test(id)) {
@@ -720,6 +737,7 @@ export function readManifest(text: string): ModManifest | string {
     native,
     ...(nativeLinux !== undefined ? { native_linux: nativeLinux } : {}),
     preview,
+    ...(wasm !== undefined ? { wasm } : {}),
     options,
     ...(objects !== undefined ? { objects } : {}),
     ...(behaviors !== undefined ? { behaviors } : {}),
@@ -1171,7 +1189,49 @@ export function readModelsJson(text: string): ModelPackDef | string {
         if (!seenNodeNames.has(node.parent)) return `${where}.nodes "${node.name}" references unknown parent "${node.parent}"`;
       }
     }
-    rigs.push({ id: rid, ...(rName !== undefined ? { name: rName } : {}), nodes });
+
+    let clips: ModelRigClipDef[] | undefined;
+    if (r['clips'] !== undefined) {
+      const rawClips = r['clips'];
+      if (!Array.isArray(rawClips) || rawClips.length > MAX_CLIPS_PER_RIG) {
+        return `${where}.clips must be an array (max ${MAX_CLIPS_PER_RIG})`;
+      }
+      clips = [];
+      for (let c = 0; c < rawClips.length; c++) {
+        const entry = rawClips[c];
+        const cWhere = `${where}.clips[${c}]`;
+        if (typeof entry === 'string') {
+          if (!MODEL_CLIP_NAME_RE.test(entry)) return `${cWhere} has invalid clip name "${entry}"`;
+          clips.push(entry);
+        } else if (isObj(entry)) {
+          const badKey = hasOnlyKeys(entry, MODEL_CLIP_KEYS, cWhere);
+          if (badKey !== null) return badKey;
+          const cName = entry['name'];
+          if (typeof cName !== 'string' || !MODEL_CLIP_NAME_RE.test(cName)) return `${cWhere}.name is invalid`;
+          const cTrig = entry['trigger'];
+          if (cTrig !== undefined && (typeof cTrig !== 'string' || !TRIGGER_SET.has(cTrig))) return `${cWhere}.trigger is invalid`;
+          const cSpeed = entry['speed'];
+          if (cSpeed !== undefined && (!isFiniteNum(cSpeed) || cSpeed <= 0 || cSpeed > 100)) return `${cWhere}.speed must be > 0 and <= 100`;
+          const cLoop = entry['loop'];
+          if (cLoop !== undefined && typeof cLoop !== 'boolean') return `${cWhere}.loop must be a boolean`;
+          clips.push({
+            name: cName,
+            ...(cTrig !== undefined ? { trigger: cTrig as ModTriggerValue } : {}),
+            ...(cSpeed !== undefined ? { speed: cSpeed } : {}),
+            ...(cLoop !== undefined ? { loop: cLoop } : {}),
+          });
+        } else {
+          return `${cWhere} must be a clip name or object`;
+        }
+      }
+    }
+
+    rigs.push({
+      id: rid,
+      ...(rName !== undefined ? { name: rName } : {}),
+      ...(clips !== undefined ? { clips } : {}),
+      nodes,
+    });
   }
   return { rigs };
 }
@@ -1183,19 +1243,60 @@ export interface ModFeatureMetadata {
   readonly rigSummaries?: readonly ModelRigSummary[];
   readonly modelMeshes?: Readonly<Record<string, Uint8Array>>;
   readonly modelTextures?: Readonly<Record<string, Uint8Array>>;
+  readonly modelClips?: Readonly<Record<string, Uint8Array>>;
   readonly error?: string;
 }
 
-function inspectOsmmV1(bytes: Uint8Array): { tris: number; min: [number, number, number]; max: [number, number, number] } | null {
+interface OsmmInspectInfo {
+  readonly version: 1 | 2;
+  readonly tris: number;
+  readonly min: [number, number, number];
+  readonly max: [number, number, number];
+  readonly clipNames: readonly string[];
+}
+
+function inspectOsmm(bytes: Uint8Array): OsmmInspectInfo | null {
   if (bytes.byteLength < 16) return null;
   if (bytes[0] !== 0x4f || bytes[1] !== 0x53 || bytes[2] !== 0x4d || bytes[3] !== 0x4d) return null; // "OSMM"
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const ver = view.getUint32(4, true);
   const vCount = view.getUint32(8, true);
   const iCount = view.getUint32(12, true);
-  if (ver !== 1 || vCount === 0 || iCount === 0 || iCount % 3 !== 0) return null;
-  const need = 16 + vCount * 32 + iCount * 4;
-  if (need > bytes.byteLength) return null;
+  if (vCount === 0 || iCount === 0 || iCount % 3 !== 0) return null;
+  const tris = iCount / 3;
+  const clipNames: string[] = [];
+  let posStart = 16;
+
+  if (ver === 1) {
+    const need = 16 + vCount * 32 + iCount * 4;
+    if (need > bytes.byteLength) return null;
+  } else if (ver === 2) {
+    if (bytes.byteLength < 24) return null;
+    const jointCount = view.getUint32(16, true);
+    const clipCount = view.getUint32(20, true);
+    if (tris > MAX_OSMM_RIG_TRIS_MAIN || jointCount < 1 || jointCount > MAX_OSMM_JOINTS_MAIN || clipCount > MAX_CLIPS_PER_RIG) {
+      return null;
+    }
+    posStart = 24;
+    const namesAt = 24 + vCount * 32 + iCount * 4 + vCount * 8 + jointCount * OSMM_JOINT_RECORD_BYTES_MAIN;
+    if (namesAt > bytes.byteLength) return null;
+    let ptr = namesAt;
+    const dec = new TextDecoder('utf-8', { fatal: true });
+    for (let c = 0; c < clipCount; c++) {
+      const rel = bytes.subarray(ptr).indexOf(0);
+      if (rel <= 0 || rel > 127) return null;
+      try {
+        clipNames.push(dec.decode(bytes.subarray(ptr, ptr + rel)));
+      } catch {
+        return null;
+      }
+      ptr += rel + 1;
+    }
+    if (ptr !== bytes.byteLength) return null;
+  } else {
+    return null;
+  }
+
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -1203,7 +1304,7 @@ function inspectOsmmV1(bytes: Uint8Array): { tris: number; min: [number, number,
   let maxY = -Infinity;
   let maxZ = -Infinity;
   for (let i = 0; i < vCount; i++) {
-    const base = 16 + i * 12;
+    const base = posStart + i * 12;
     const x = view.getFloat32(base, true);
     const y = view.getFloat32(base + 4, true);
     const z = view.getFloat32(base + 8, true);
@@ -1215,7 +1316,7 @@ function inspectOsmmV1(bytes: Uint8Array): { tris: number; min: [number, number,
     if (y > maxY) maxY = y;
     if (z > maxZ) maxZ = z;
   }
-  return { tris: iCount / 3, min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+  return { version: ver, tris, min: [minX, minY, minZ], max: [maxX, maxY, maxZ], clipNames };
 }
 
 /** Reads parsed display-pack or model-pack metadata and referenced asset bytes from a validated mod folder. */
@@ -1262,7 +1363,8 @@ export async function readModFeatureMetadata(folder: string, manifest: ModManife
     if (typeof parsed === 'string') return { error: parsed };
     const meshes: Record<string, Uint8Array> = {};
     const textures: Record<string, Uint8Array> = {};
-    const meshInfo = new Map<string, { tris: number; min: [number, number, number]; max: [number, number, number] }>();
+    const clips: Record<string, Uint8Array> = {};
+    const meshInfo = new Map<string, OsmmInspectInfo>();
     let totalBytes = 0;
     let totalTris = 0;
 
@@ -1278,7 +1380,7 @@ export async function readModFeatureMetadata(folder: string, manifest: ModManife
             const arr = new Uint8Array(buf);
             totalBytes += arr.byteLength;
             meshes[node.mesh] = arr;
-            const info = inspectOsmmV1(arr);
+            const info = inspectOsmm(arr);
             if (info) {
               meshInfo.set(node.mesh, info);
               totalTris += info.tris;
@@ -1288,19 +1390,63 @@ export async function readModFeatureMetadata(folder: string, manifest: ModManife
             return { error: `cannot read model mesh "${node.mesh}"` };
           }
         }
-        if (node.texture && !(node.texture in textures)) {
-          if (!(node.texture in manifest.files)) return { error: `models.json texture "${node.texture}" is not listed in files` };
-          try {
-            const buf = await readFile(join(folder, node.texture));
-            if (buf.byteLength > MAX_ASSET_FILE_BYTES || totalBytes + buf.byteLength > MAX_ASSET_PACK_BYTES) {
-              return { error: `models pack exceeds byte limit at "${node.texture}"` };
+        const texFile =
+          node.texture ??
+          (node.mesh && meshInfo.get(node.mesh)?.version === 2 && /\.osmm$/i.test(node.mesh)
+            ? node.mesh.replace(/\.osmm$/i, '.png')
+            : undefined);
+        const texExplicit = node.texture !== undefined;
+        if (texFile && !(texFile in textures)) {
+          if (!(texFile in manifest.files)) {
+            if (texExplicit) return { error: `models.json texture "${texFile}" is not listed in files` };
+          } else {
+            try {
+              const buf = await readFile(join(folder, texFile));
+              if (buf.byteLength > MAX_ASSET_FILE_BYTES || totalBytes + buf.byteLength > MAX_ASSET_PACK_BYTES) {
+                return { error: `models pack exceeds byte limit at "${texFile}"` };
+              }
+              totalBytes += buf.byteLength;
+              textures[texFile] = new Uint8Array(buf);
+            } catch {
+              if (texExplicit) return { error: `cannot read model texture "${texFile}"` };
             }
-            totalBytes += buf.byteLength;
-            textures[node.texture] = new Uint8Array(buf);
-          } catch {
-            return { error: `cannot read model texture "${node.texture}"` };
           }
         }
+      }
+    }
+
+    const referencedClips = new Set<string>();
+    for (const rig of parsed.rigs) {
+      if (rig.clips) {
+        for (const entry of rig.clips) {
+          const name = typeof entry === 'string' ? entry : entry.name;
+          const stem = name.replace(/\.osma$/i, '');
+          if (stem) referencedClips.add(stem);
+        }
+      }
+    }
+    for (const info of meshInfo.values()) {
+      for (const name of info.clipNames) {
+        const stem = name.replace(/\.osma$/i, '');
+        if (stem) referencedClips.add(stem);
+      }
+    }
+
+    for (const fileName of Object.keys(manifest.files)) {
+      if (!/\.osma$/i.test(fileName) || fileName in clips) continue;
+      const stem = fileName.replace(/\.osma$/i, '');
+      if (!referencedClips.has(stem)) continue;
+      try {
+        const buf = await readFile(join(folder, fileName));
+        if (buf.byteLength > MAX_ASSET_FILE_BYTES || totalBytes + buf.byteLength > MAX_ASSET_PACK_BYTES) {
+          return { error: `models pack exceeds byte limit at "${fileName}"` };
+        }
+        if (buf.byteLength > 0) {
+          totalBytes += buf.byteLength;
+          clips[fileName] = new Uint8Array(buf);
+        }
+      } catch {
+        // Unreadable clip files are skipped here; runtime validation reports them cleanly.
       }
     }
 
@@ -1352,6 +1498,7 @@ export async function readModFeatureMetadata(folder: string, manifest: ModManife
       rigSummaries,
       ...(Object.keys(meshes).length > 0 ? { modelMeshes: meshes } : {}),
       ...(Object.keys(textures).length > 0 ? { modelTextures: textures } : {}),
+      ...(Object.keys(clips).length > 0 ? { modelClips: clips } : {}),
     };
   }
 
@@ -1585,12 +1732,13 @@ async function scanFolder(
       }
       continue;
     }
-    if (manifest.preview === null) continue;
-    if (!(manifest.preview in manifest.files)) {
-      left.push({ folder: entry.name, why: `preview file "${manifest.preview}" is not listed in files` });
+    const wasmFile = manifest.wasm ?? manifest.preview;
+    if (wasmFile === null) continue;
+    if (!Object.hasOwn(manifest.files, wasmFile)) {
+      left.push({ folder: entry.name, why: `wasm file "${wasmFile}" is not listed in files` });
       continue;
     }
-    const bytes = new Uint8Array(await readFile(join(folder, manifest.preview)));
+    const bytes = new Uint8Array(await readFile(join(folder, wasmFile)));
     const ownFiles = await readOwnAssets(folder, manifest);
     into.set(manifest.id, {
       manifest,

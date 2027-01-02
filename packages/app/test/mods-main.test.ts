@@ -335,7 +335,7 @@ describe('mods on disk', () => {
   it('supports API 1.2 multi-key trust, tag_id, reserved sys, new uses, option types, and layout sync', async () => {
     expect(API_VERSION).toEqual([1, 3]);
     expect(MODS_KEY).toBe(TRUSTED_MOD_KEYS[0]!.hex);
-    expect(TRUSTED_MOD_KEYS.map((k) => k.label)).toEqual(['drydock-official', 'openshores-hooks']);
+    expect(TRUSTED_MOD_KEYS.map((k) => k.label)).toEqual(['drydock-official', 'crazykristi drydock mods']);
     expect(TRUSTED_MOD_KEYS[1]!.hex).toBe(
       'd7c5b462e7941138309df63d65c4bd538e5cb11f1fd3da3f5462296b3d01043414be895415a2b35b96cb40a2363b7d0ef4fbff15386ae2673a2a738a1938f08b',
     );
@@ -468,5 +468,111 @@ describe('mods on disk', () => {
     expect(LAYOUT.OsmShipState.bytes).toBe(600);
     expect(LAYOUT.OsmDialogueCard.bytes).toBe(656);
     expect(LAYOUT.OsmArchetypeDesc.bytes).toBe(344);
+  });
+
+  it('supports wasm field, WASM-only non-mixin code mods, Preview loading manifest.wasm, and rejects WASM-only mixin mods', async () => {
+    const { privateKey, publicHex } = makeTestKey();
+    const wasmOnly = manifestFor({
+      id: 'wasm-only',
+      api: [1, 3],
+      native: null,
+      native_linux: null,
+      preview: null,
+      wasm: 'wasm-only.wasm',
+      uses: ['ship', 'panels'],
+    });
+    const parsed = readManifest(JSON.stringify(wasmOnly));
+    expect(typeof parsed).toBe('object');
+    if (typeof parsed === 'object') {
+      expect(parsed.wasm).toBe('wasm-only.wasm');
+      expect(parsed.preview).toBeNull();
+    }
+
+    const previewOnly = manifestFor({
+      id: 'preview-only',
+      api: [1, 3],
+      native: null,
+      native_linux: null,
+      preview: 'preview-only.wasm',
+      uses: ['ship', 'panels'],
+    });
+    expect(typeof readManifest(JSON.stringify(previewOnly))).toBe('object');
+
+    expect(
+      typeof readManifest(
+        JSON.stringify(
+          manifestFor({
+            id: 'bad-mixin',
+            api: [1, 3],
+            native: null,
+            native_linux: null,
+            preview: null,
+            wasm: 'bad.wasm',
+            uses: ['mixins'],
+          }),
+        ),
+      ),
+    ).toBe('string');
+
+    expect(
+      typeof readManifest(
+        JSON.stringify(
+          manifestFor({
+            id: 'bad-asset',
+            api: [1, 3],
+            kind: 'assets',
+            pack_type: 'voice',
+            native: null,
+            native_linux: null,
+            preview: null,
+            wasm: 'bad.wasm',
+            uses: [],
+          }),
+        ),
+      ),
+    ).toBe('string');
+
+    expect(typeof readManifest(JSON.stringify(manifestFor({ wasm: '../evil.wasm' })))).toBe('string');
+
+    expect(
+      typeof readManifest(
+        JSON.stringify(
+          manifestFor({
+            id: 'no-binaries',
+            api: [1, 3],
+            native: null,
+            native_linux: null,
+            preview: null,
+            wasm: null,
+          }),
+        ),
+      ),
+    ).toBe('string');
+
+    const root = await makeTemp('drydock-wasm-only-');
+    const wasmOnlyBytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xde, 0xad]);
+    const preferredWasmBytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xca, 0xfe]);
+    const legacyPreviewBytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xbe, 0xef]);
+
+    await writeModFolder(root, 'wasm-only', wasmOnly, { 'wasm-only.wasm': wasmOnlyBytes }, privateKey);
+    await writeModFolder(
+      root,
+      'dual-wasm',
+      manifestFor({
+        id: 'dual-wasm',
+        api: [1, 3],
+        native: 'dual.dll',
+        preview: 'legacy.wasm',
+        wasm: 'modern.wasm',
+      }),
+      { 'modern.wasm': preferredWasmBytes, 'legacy.wasm': legacyPreviewBytes },
+      privateKey,
+    );
+
+    const found = await findMods({ kit: root, own: null }, publicHex);
+    expect(found.left).toEqual([]);
+    const byId = new Map(found.mods.map((m) => [m.manifest.id, m]));
+    expect(Buffer.from(byId.get('wasm-only')!.bytes).equals(wasmOnlyBytes)).toBe(true);
+    expect(Buffer.from(byId.get('dual-wasm')!.bytes).equals(preferredWasmBytes)).toBe(true);
   });
 });

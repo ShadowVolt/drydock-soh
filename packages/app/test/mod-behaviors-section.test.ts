@@ -509,7 +509,7 @@ describe('ModsManagerDialog Wave 3 controls', () => {
             ],
           }),
           signed: true,
-          signer: 'openshores-hooks',
+          signer: 'crazykristi drydock mods',
           broken: null,
           enabled: true,
           options: { music_dir: 'MySongs', voice: 'vp1' },
@@ -592,7 +592,7 @@ describe('ModsManagerDialog Wave 3 controls', () => {
     await dlg.refresh();
 
     const body = dom.body as unknown as FakeEl;
-    expect(body.text()).toContain('Signed: openshores-hooks');
+    expect(body.text()).toContain('Signed: crazykristi drydock mods');
     expect(body.text()).toContain('Signed: drydock-official');
 
     // Display ownership conflict selector appears for 'status'.

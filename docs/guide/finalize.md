@@ -28,7 +28,7 @@ The game runs its own built-in Finalize check. Your ship is complete once that c
 
 ## Bundled mod packs
 
-Under **Launch › Ship Mods & Bundled Packs**, you can embed up to 25.0 MB (25 MiB) of signed asset packs (`voice`, `klaxon`, `models`, or `displays`) inside the `.SoH` file's `DRMODPK` chunk. See [Mods and Play with Mods](mods.md).
+Under **Launch › Ship Mods & Bundled Packs**, you can embed up to 25.0 MB (25 MiB) of signed asset packs (`voice`, `klaxon`, `models`, `displays`, or `npc`) inside the `.SoH` file's `DRMODPK` chunk. See [Mods and Play with Mods](mods.md).
 
 ## Refusals
 

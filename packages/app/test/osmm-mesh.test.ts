@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import * as api from '@drydock-soh/core/api';
 import {
@@ -149,10 +150,12 @@ describe('osmm-mesh OSMM v1 binary IO & importers', () => {
     const mesh = parseGlbToOsmm(makeMinimalGlb());
     expect(mesh.vertexCount).toBe(3);
     expect(mesh.triangleCount).toBe(1);
-    expect(mesh.boundsMin).toEqual([0, 0, 0]);
-    expect(mesh.boundsMax).toEqual([2, 3, 0]);
-    expect([...mesh.normals.subarray(0, 3)]).toEqual([0, 0, 1]);
-    expect([...mesh.uvs]).toEqual([0, 0, 1, 0, 0, 1]);
+    // Meters and Y up in the file; feet, Y forward and Z up here. V is counted from the bottom.
+    expect(mesh.boundsMin.map((v) => v + 0)).toEqual([0, 0, 0]);
+    expect(mesh.boundsMax[0]).toBeCloseTo(2 / 0.3048, 4);
+    expect(mesh.boundsMax[2]).toBeCloseTo(3 / 0.3048, 4);
+    expect([...mesh.normals.subarray(0, 3)].map((v) => v + 0)).toEqual([0, -1, 0]);
+    expect([...mesh.uvs]).toEqual([0, 1, 1, 1, 0, 0]);
   });
 
   it('converts a Drydock api.Part into centered OSMM v1 binary', () => {
@@ -170,6 +173,11 @@ describe('osmm-mesh OSMM v1 binary IO & importers', () => {
     expect(mesh.triangleCount).toBe(12);
     expect(mesh.boundsMin).toEqual([-1, -2, -2]);
     expect(mesh.boundsMax).toEqual([1, 2, 2]);
+    // Every front looks out of the box, counterclockwise as an .osmm has it.
+    for (let t = 0; t < mesh.indexCount; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => new THREE.Vector3().fromArray(mesh.positions, mesh.indices[t + k]! * 3)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+      expect(new THREE.Triangle(a, b, c).getNormal(new THREE.Vector3()).dot(a)).toBeGreaterThan(0);
+    }
     const bin = serializeOsmm(mesh);
     expect(parseOsmm(bin).triangleCount).toBe(12);
   });

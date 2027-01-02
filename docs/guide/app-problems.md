@@ -28,12 +28,14 @@ Try **Help › Check for Updates…** again later. If it still fails, download a
 
 ## Linux start
 
+- **Wayland (native):** Drydock enables Electron Ozone auto-detection (`--ozone-platform-hint=auto`) and `WaylandWindowDecorations` on Linux unless overridden by `--ozone-platform`, `--ozone-platform-hint`, or `ELECTRON_OZONE_PLATFORM_HINT`. Windows map before maximizing, AppImage environment variables are stripped when launching OpenShores, and Preview falls back cleanly from unadjusted-movement pointer lock when rejected.
+- **XWayland fallback:** If your Wayland compositor lacks pointer-constraint support for OpenShores, turn on **Use XWayland (X11)** under **Tools › Mods… › Advanced › Linux Display** (sets `QT_QPA_PLATFORM=xcb`). On compositors that support pointer constraints, `drydock-client` enables native Wayland mouse-look by default (`wayland-mouse-look`).
 - **AppImage:** Install FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04), or launch with `--appimage-extract-and-run`.
 - **tar.gz on Ubuntu 24.04:** Use the AppImage, or launch `./drydock --no-sandbox`.
 
 ## Mods and Play with Mods
 
-- **OpenShores not found:** Open **Tools › Mods…** and click **Browse…** next to **Play with Mods** to select your OpenShores executable if it is outside the default install path.
+- **OpenShores not found:** Open **Tools › Mods…** and click **Browse…** next to **Play with Mods** to select your OpenShores executable if it is outside the default install path (Linux checks `bin/OpenShores` as well as `OpenShores`).
 - **Public server blocked with unsigned mods:** Unsigned mods and **Dev Mod Folders** are local-only (Preview and allowlisted RFC1918 private IPv4 servers). Disable unsigned mods and remove dev folders under **Tools › Mods… › Advanced** before joining a public multiplayer server.
 - **Mod marked broken:** Check the error message on that mod's row in **Tools › Mods…** (usually a missing file, SHA-256 mismatch, or invalid mod.json manifest). For **Dev Mod Folders**, rebuild and click **Validate & Reload All** under **Tools › Mods… › Advanced**.
 

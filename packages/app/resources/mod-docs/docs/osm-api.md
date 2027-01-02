@@ -1,6 +1,6 @@
 # OSM API 1.3 Reference (`api/osm.h`)
 
-The complete mod API lives in a single C99/C++17 header: `api/osm.h`. The exact same source compiles to a Windows `.dll`, a Linux x86_64 `.so`, and a Drydock Preview `.wasm`.
+The complete mod API lives in a single C99/C++17 header: `api/osm.h`. The exact same source compiles to a portable `.wasm` module (runs in both the OpenShores hook and Drydock Preview) and, when needed, to a Windows `.dll` or Linux x86_64 `.so`.
 
 - **Version macros:** `OSM_API_MAJOR = 1`, `OSM_API_MINOR = 3`, `OSM_API_VERSION = ((1 << 16) | 3)`.
 - **Coordinate frame:** Ship frame is in **feet**: `+x` starboard, `+y` bow, `+z` up.
@@ -44,7 +44,7 @@ All callbacks execute on a single thread, one at a time.
 | `void osm_world_tick(double seconds)` | **API 1.3** (`OSM_HAS_WORLD_TICK`): called once per world render frame even when no ship is in view. |
 | `void osm_building_draw(OsmBuilding building, double seconds)` | **API 1.3** (`OSM_HAS_BUILDING_DRAW`): called for visible buildings during world/building rendering. |
 
-In Preview WebAssembly builds, `api/osm_preview.c` supplies `_initialize` (calls `__wasm_call_ctors`) and `osm_mod_scratch(uint32_t bytes)` (4096-byte 16-byte-aligned transient buffer).
+In WebAssembly builds (both the OpenShores hook and Drydock Preview), `api/osm_preview.c` supplies `_initialize` (calls `__wasm_call_ctors`) and `osm_mod_scratch(uint32_t bytes)` (4096-byte 16-byte-aligned transient buffer).
 
 ### Core Utility Calls (Always Allowed)
 
@@ -100,7 +100,7 @@ Sets `out->size = sizeof(OsmShipState)` automatically and fills the latest snaps
 | `crew_capacity`, `empire_id`, `dominant_species[64]` | `uint32_t`, `uint32_t`, `char[64]` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3:** crew capacity, empire ID, and dominant species |
 | `ship_structure` | `uint32_t` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3** (offset `520`): vessel class (`0=Hull`, `1=Starship`, `2=Spaceship`, `4=SC_Station`); distinct from `float structure` at offset `20` |
 | `ship_flags` | `uint32_t` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3:** bitmask of `OSM_SHIP_IS_STATION` (`1`), `IS_PRIVATE` (`2`), `IS_PIRATE` (`4`), `HAS_BAR` (`8`), `HAS_PANTRY` (`16`), `HAS_GRAV_LS` (`32`), `DOCKED_IN_BAY` (`64`), `DIRECTLY_ABOARD` (`128`) |
-| `trade_range_ft`, `park_spacecraft`, `repair_secs`, `cargo_used`, `cargo_cap`, `parent_ship`, `to_parent[12]` | `float` / `uint32_t` / `OsmShip` / `float[12]` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3:** docking, trade, cargo, repair, and parent-ship frame metadata |
+| `trade_range_ft`, `park_spacecraft`, `repair_secs`, `cargo_used`, `cargo_cap`, `parent_ship`, `to_parent[12]` | `float` / `uint32_t` / `OsmShip` / `float[12]` | `OSM_HAS_CREW_META` (`4194304`) | **API 1.3:** docking, trade, cargo, repair, and parent frame metadata. `to_parent` is the ship's place in its parent, three rows of four: with `parent_ship` set, in that ship; with `parent_ship` 0 and `to_parent` not all zero, on the planet, in planet-local feet; all zero in space. |
 
 ---
 
@@ -330,7 +330,7 @@ void osm_draw_mesh(OsmShip ship, OsmMesh mesh, const float mat4[16], uint32_t ti
 
 ### `OsmMeshDesc` (Custom Indexed Meshes)
 
-Holds host-copied pointers (not mirrored in `cases/layout.json`): `positions` (3 floats/vertex), optional `normals` (3 floats/vertex), optional `uvs` (2 floats/vertex), `vertex_count`, `indices` (3 uint32/triangle), `index_count`, optional `texture_rgba` (RGBA8), `texture_w`, `texture_h`, `emissive` (`0..4`), `double_sided` (`0`/`1`), and optional `pack_id` for budget accounting.
+Holds host-copied pointers (not mirrored in `cases/layout.json`): `positions` (3 floats/vertex), optional `normals` (3 floats/vertex), optional `uvs` (2 floats/vertex), `vertex_count`, `indices` (3 uint32/triangle), `index_count`, optional `texture_rgba` (RGBA8, top row first, as `osm_image_decode` gives it), `texture_w`, `texture_h`, `emissive` (`0..4`), `double_sided` (`0`/`1`), and optional `pack_id` for budget accounting. Triangles go counterclockwise seen from outside, and `v = 0` is the **bottom** row of the picture.
 
 ---
 
@@ -362,7 +362,7 @@ uint32_t osm_image_decode(
 - **Hard cap:** `2048 × 2048` pixels / `16,777,216` bytes (`16 MiB`) RGBA.
 - Returns `1` on success; returns `0` on invalid, corrupt, truncated, or oversized PNGs, or when `w * h * 4 > max_bytes`.
 - Pass `out_rgba == NULL` to query dimensions only (still validates the PNG header/data and enforces caps).
-- In Preview WASM builds, this import lives in module `"osm"`, name `"osm_image_decode"`.
+- In WebAssembly builds, this import lives in module `"osm"`, name `"osm_image_decode"`.
 
 ---
 
@@ -438,8 +438,9 @@ uint32_t osm_server_walker_mode(uint32_t mode);
 
 - `frame_kind`: `OSM_FRAME_SHIP` (`1`), `OSM_FRAME_BUILDING` (`2`), or `OSM_FRAME_WORLD` (`3`).
 - `outfit_kind`: `OSM_OUTFIT_CIVILIAN` (`0`), `OSM_OUTFIT_UNIFORM` (`1`), `OSM_OUTFIT_VACSUIT` (`2`), `OSM_OUTFIT_ARMOR` (`3`), `OSM_OUTFIT_WORKWEAR` (`4`). Vacsuit and armor default to vanilla OpenShores suit textures unless overridden.
+- **Custom skeletal rigs (`OsmArchetypeDesc.custom_rig_file`):** loads an `.osmm` v2 rig from `custom_pack_id` (empty = mod's own folder). When `outfit_tex_file` is also set, that `.png` (from `outfit_pack_id`, or `custom_pack_id` when empty) is used as the rig's texture; otherwise `<rig>.png` beside the `.osmm` is used. Clip handle `0` (or any handle with no bound row) evaluates the rig's rest pose.
 - Canonical clip IDs (`0..13`): `OSM_CLIP_IDLE`, `WALK`, `RUN`, `SIT`, `SIT_EAT`, `WORK_CONSOLE`, `WORK_KNEEL`, `TALK_GESTURE`, `TALK_NOD`, `SALUTE`, `BRACE`, `SLEEP`, `CARRY`, `COWER`.
-- `OsmActorInstance` flags: `OSM_ACTOR_TALKING` (`1`), `CAST_SHADOW` (`2`), `INTERACTABLE` (`4`), `NO_COLLIDE` (`8`), `LOD_NEAR` (`16`), `LOD_MID` (`32`), `LOD_FAR` (`64`).
+- `OsmActorInstance` flags: `OSM_ACTOR_TALKING` (`1`), `CAST_SHADOW` (`2`), `INTERACTABLE` (`4`), `NO_COLLIDE` (`8`), `LOD_NEAR` (`16`), `LOD_MID` (`32`), `LOD_FAR` (`64`), `OSM_ACTOR_TWO_SIDED` (`128`, disables backface culling), `OSM_ACTOR_GLOW` (`256`, adds `light[0..2]` as self-illumination on top of ambient lighting).
 - `osm_server_walker_mode`: `OSM_WALKERS_OFF` (`0`), `OSM_WALKERS_TAKEOVER` (`1`), or `OSM_WALKERS_HIDE` (`2`).
 - `OsmServerActor` flags: `OSM_SA_IS_PLAYER` (`1`), `IS_ALIVE` (`2`), `IN_COMBAT` (`4`), `SPEAKING` (`8`), `HAS_GEAR` (`16`), `AMBIENT_WALKER` (`32`).
 - Archetype GPU VRAM budget: **`96 MiB`** (`100,663,296` bytes).
@@ -504,6 +505,19 @@ uint32_t osm_store_list(const char* prefix, char* out, uint32_t stride, uint32_t
 
 ---
 
+## WebAssembly Sandbox
+
+Non-mixin code mods run as WebAssembly (`.wasm`) by default in both the OpenShores hook and Drydock Preview, using the `"wasm"` manifest field if set or `"preview"` otherwise. Mixin mods (`"mixins"` in `uses`) always run their native `.dll` or `.so` binary and never run in WebAssembly.
+
+- **Complete API 1.3 bridge:** All `103` API 1.3 host calls are exported under import module `"osm"`. Every guest pointer, length, string, and struct (including `OsmMeshDesc`) is bounds-checked in 64-bit arithmetic against linear memory before entering the host.
+- **Disallowed module features:** Imports outside module `"osm"`, WebAssembly start sections (section 8), shared linear memory, and `memory64` are rejected at load time.
+- **Linear memory cap:** `256 MiB` (`4,096` pages of `64 KiB`), enforced on both initial memory and `memory.grow`.
+- **Per-call timeout watchdog:** `2 s` (`2,000 ms`) across `_initialize` + `osm_mod_start`, `1 s` (`1,000 ms`) of guest WebAssembly CPU time on per-frame and event callbacks (`osm_display_*`, `osm_event`, `osm_ship_draw`, `osm_world_tick`, `osm_building_draw`; time spent inside host API calls is excluded up to `60 s` so slow terrain/world loads never kill healthy mods), and `500 ms` on `osm_mod_stop`.
+- **Fail-closed:** A missing `.wasm` file, validation error, memory cap violation, trap, timeout, or `osm_mod_start()` returning `0` disables the mod and cleans up its host resources. The hook never falls back to a native binary on failure.
+- **Diagnostic switch (`DRYDOCK_PREFER_NATIVE=1`):** When a non-mixin mod ships both `.wasm` and a native `.dll`/`.so`, setting `DRYDOCK_PREFER_NATIVE=1` in the OpenShores environment runs its native binary instead for A/B comparison.
+
+---
+
 ## Limits & Budgets
 
 | Resource | Limit |
@@ -531,7 +545,9 @@ uint32_t osm_store_list(const char* prefix, char* out, uint32_t stride, uint32_t
 | Archetype VRAM budget | `96 MiB` (`100,663,296` bytes) |
 | Persistent storage (`osm_store_*`) | `512 KiB` / key, `8 MiB` / mod, `1,024` keys / mod |
 | `mod.json` size | `256 KB` |
-| `osm_mod_scratch` (Preview WASM) | `4,096` bytes |
+| `osm_mod_scratch` (WebAssembly) | `4,096` bytes |
+| WebAssembly linear memory (hook) | `256 MiB` (`4,096` pages) |
+| WebAssembly call timeout (hook) | `2 s` start (`_initialize` + `osm_mod_start`), `1 s` callbacks, `500 ms` stop |
 | `.SoH` `DRMODPK\x1a` bundled packs | `25 MB` total per ship |
 | Live viewscreens per ship | `4` active, `128`–`1024` px, max `30` fps |
 | Star map caps | `16,384` stars, `32,768` lanes, `256` route stars, `2048 × 2048` galaxy RGBA |
@@ -565,7 +581,7 @@ uint32_t osm_store_list(const char* prefix, char* out, uint32_t stride, uint32_t
 | `OsmWalkSpot` | `68` | **API 1.3:** seat/work/berth/wp spot, facing, posture, occupancy |
 | `OsmRosterEntry` | `148` | **API 1.3:** berth, occupant, role, species |
 | `OsmCityInfo` | `200` | **API 1.3:** `settlement_kind`, residents, morale, air, power, sun, weather, wind |
-| `OsmBuildingInfo` | `196` | **API 1.3:** industry, transform, site/hull bounds, entrances |
+| `OsmBuildingInfo` | `340` | **API 1.3:** industry, transform, site/hull bounds, up to 16 entrances |
 | `OsmRoadSegment` | `44` | **API 1.3:** road type, flags, width, MSL alt, start/end |
 | `OsmFenceSegment` | `36` | **API 1.3:** platform/enclosure, height, start/end |
 | `OsmSurfaceSample` | `88` | **API 1.3:** `surface_kind`, pavement, MSL alt, frame basis |

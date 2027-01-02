@@ -49,7 +49,7 @@ More hull volume also increases ship mass.
 ## Quality
 
 - **Chosen quality** (on **Systems › Volumes and modules**): drives the displayed figures and **Preview**. Set it to match the material quality you plan to build with.
-- **Minimum quality** (at the bottom of **Systems › Ship**): the baseline the game validates and enforces when the blueprint is built.
+- **Minimum quality** (in **Systems › Ship**, above **NPC Crew**): the baseline the game validates and enforces when the blueprint is built.
 
 ## Streamlining
 

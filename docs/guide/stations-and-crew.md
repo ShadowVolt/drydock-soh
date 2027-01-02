@@ -60,3 +60,7 @@ To pair consoles, screens, seats, or turret pieces explicitly, use the **Station
 
 - **Transporter:** requires a transporter module, a sensor station with allocated sensor volume, and transport pads. Set the pad count on **Systems › Ship** (the **Transporter Pads** footer button on **Volumes and modules** jumps straight there). Limit one transporter per room.
 - **Storage:** select a room and configure **Storage** on its card under **Equipment**. Players can access the ship's cargo hold only inside a room marked as **Hold**.
+
+## NPC Crew
+
+For the `immersive-npcs` mod, set a default ambient crew count under **Systems › Ship** with the **NPC Crew** control (**Auto**, or `0` to `120`, where `0` disables ambient ship crew and triggers the zero-crew HUD card in-game). Drydock stores the override as a runtime-hidden `#osm1-x-immersive-npcs-crew-n{count}` marker — updating an existing tagged part in place (preserving any room prefix and sibling tags) or creating a dedicated hidden `Mesh` marker. Choosing **Auto** deletes that marker or strips only the crew tag. See [Mods and Play with Mods](mods.md).

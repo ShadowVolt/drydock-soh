@@ -808,6 +808,30 @@ export class ModsManagerDialog {
     hideUnnamedLabel.append(hideUnnamedToggle, el('span', '', 'Hide unnamed star systems from mods'));
     privacyGroup.append(hideUnnamedLabel);
 
+    let displayGroup: HTMLElement | null = null;
+    if (this.status?.platform === 'linux') {
+      displayGroup = el('div', 'mods-advanced-group');
+      displayGroup.dataset['section'] = 'linux-display';
+      displayGroup.append(el('strong', '', t.linuxDisplayLabel));
+      const xwaylandLabel = el('label', 'mods-option-field');
+      const xwaylandToggle = el('input');
+      xwaylandToggle.type = 'checkbox';
+      xwaylandToggle.dataset['field'] = 'use-xwayland';
+      xwaylandToggle.checked = this.status.useXwayland === true;
+      xwaylandToggle.addEventListener('change', () => {
+        if (!this.bridge?.setUseXwayland) return;
+        void this.bridge.setUseXwayland(xwaylandToggle.checked).then((res) => {
+          if (!res.ok) {
+            this.statusNote = res.reason ?? 'Failed to save XWayland setting.';
+            this.renderLaunchBar();
+          }
+          return this.refresh();
+        });
+      });
+      xwaylandLabel.append(xwaylandToggle, el('span', '', t.useXwayland));
+      displayGroup.append(xwaylandLabel);
+    }
+
     const logGroup = el('div', 'mods-advanced-group');
     const logHead = el('div', 'mods-card-head');
     logHead.append(el('strong', '', t.logLabel));
@@ -822,7 +846,11 @@ export class ModsManagerDialog {
     const logBox = el('pre', 'mods-log-box', logLines.length > 0 ? logLines.join('\n') : t.logEmpty);
     logGroup.append(logHead, logBox);
 
-    body.append(folderGroup, devPanel.element, serversGroup, privacyGroup, logGroup);
+    if (displayGroup) {
+      body.append(folderGroup, devPanel.element, serversGroup, privacyGroup, displayGroup, logGroup);
+    } else {
+      body.append(folderGroup, devPanel.element, serversGroup, privacyGroup, logGroup);
+    }
   }
 
   private async launch(allowWithoutMods: boolean): Promise<void> {

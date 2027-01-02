@@ -83,19 +83,32 @@ Schema: `api/models.schema.json`.
 - **Rig ID (`rigs[].id`):** no hyphens (`^[a-z][a-z0-9_]{0,31}$`).
 - **Hard budgets:** max **`64` rigs**, max **`64` nodes per rig**, max **`64` joints** and **`50,000` triangles** per skeletal `.osmm` v2 rig, max **`200,000` triangles** per pack, max **`32 MiB` unpacked** per pack, max **`4 MiB` per file**, max **`512` files**.
 
+Each rig supports an optional `clips` array (max `64` entries) for skeletal `.osmm` v2 nodes. Each entry is either a clip stem string (`"scan"`) or an object `{ name, trigger, speed, loop }`:
+
+- `name`: `.osma` stem without extension (`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+- `trigger`: optional `"always"` (default), `"pwr"`, `"ftl"`, `"alert"`, `"gear"`, `"seat"`, or `"dmg"`
+- `speed`: optional playback speed multiplier (`> 0`..`100`, default `1`)
+- `loop`: optional boolean (`false` plays once, holds its end, and runs backward when its trigger goes off; omitted uses the `.osma` file's loop flag)
+
+**Playback rules (Part Effects, Preview, and Drydock viewport):** Of the clips whose trigger is active, the **last** in `clips[]` plays; when none is active, the rig holds frame 0 of the first clip. Omitting `clips` plays the first embedded clip of each `.osmm` continuously; `"clips": []` holds the rest pose. A one-shot clip whose trigger is already active at first sight starts at its end. Clip transitions crossfade smoothly over `0.25` s.
+
 Each rig node supports:
 
 | Field | Description |
 |---|---|
 | `name`, `parent` | Node identifier (`^[A-Za-z0-9_-]{1,32}$`) and optional parent node name |
-| `mesh` | Optional `.osmm` v1 (static) or v2 (skeletal) binary mesh filename |
-| `texture` | Optional `.png` texture filename (decoded via `osm_image_decode`, max `2048 × 2048` / `16 MiB` RGBA; falls back to untextured if invalid) |
+| `mesh` | Optional `.osmm` v1 (static) or `.osmm` v2 (skeletal) mesh filename |
+| `texture` | Optional `.png` texture filename (decoded via `osm_image_decode`, max `2048 × 2048` / `16 MiB` RGBA; for v2 rigs, defaults to `<mesh>.png` when omitted; falls back to untextured if invalid) |
 | `emissive` | Optional self-illumination (`0`..`4`) |
 | `double_sided` | Optional boolean |
 | `offset` | Optional `[x, y, z]` local offset in feet |
 | `pivot` | Per-node motion pivot: `"c"` (AABB center), `"lo"` (AABB min along axis), or `"hi"` (AABB max along axis) |
-| `motion` | Optional `{ kind, axis, speed, range, trigger }` (`none` \| `spin` \| `slide` \| `hinge` \| `bob` \| `pulse`) |
+| `motion` | Optional `{ kind, axis, speed, range, trigger }` (`none` \| `spin` \| `slide` \| `hinge` \| `bob` \| `pulse`). For `spin`, `speed` is **10 degrees/second per 1** (`9` = 90 deg/s); for other motions, `speed` is cycles/second. `slide` and `hinge` with a non-`"always"` trigger deploy smoothly out and retract back when the trigger turns off. Combined with the rig tag's `-t<trigger>` |
 | `light` | Optional `{ color, range_ft, behavior, cone_deg }` attached to the transformed node |
+
+### `.osmm` Mesh & `.osma` Animation Formats
+
+How to make both in Blender, step by step, and the complete reference: **[`.osmm` Models & `.osma` Animations](osmm-and-osma.md)**.
 
 ### `OSMM` v1 Binary Mesh Format
 
@@ -109,7 +122,7 @@ All integers and floats are little-endian:
 | `12` | `4` | `index_count` (`I`, `uint32` > 0, multiple of `3`) |
 | `16` | `V * 12` | Planar positions (`float32` `x, y, z` per vertex, ship/local feet) |
 | `16 + V * 12` | `V * 12` | Planar normals (`float32` `nx, ny, nz` per vertex) |
-| `16 + V * 24` | `V * 8` | Planar UVs (`float32` `u, v` per vertex) |
+| `16 + V * 24` | `V * 8` | Planar UVs (`float32` `u, v` per vertex; `v = 0` is the bottom of the picture) |
 | `16 + V * 32` | `I * 4` | Triangle indices (`uint32`, 3 per triangle) |
 
 Total file size must be at least `16 + V * 32 + I * 4` bytes.
@@ -138,17 +151,23 @@ Caps: `<= 64` joints, `<= 50,000` triangles per skeletal rig, `<= 200,000` trian
 
 See `api/osma.md`. Header is 24 bytes (`"OSMA"`, `uint16 version = 1`, `uint16 flags = 0`, `float32 fps > 0`, `uint16 frames >= 1`, `uint8 loop`, `uint8 joint_mode`, `float32 stride_ft`, `uint16 joint_count` `1..64`, `uint16 reserved = 0`), followed by the joint table (`uint8[J]` canonical `DpBody` slots for `joint_mode == 0`, or `char[32][J]` named joints for `joint_mode == 1`) and frame-major `float32 poses[frames][J][12]` row-major 3×4 affine matrices.
 
-### Converting glTF/GLB & Compiling Clips
+### Converting glTF/GLB & Building a Model Pack
 
 ```bash
-# Convert a skinned .glb / .gltf into .osmm v2 (and extract animations to .osma)
+# One-command pack from Blender .glb (static or skeletal .osmm v2 + .osma clips + .png + models.json + mod.json)
+node tools/osm-sdk.mjs model-pack ./crane.glb --out ./crane --id crane --name "Crane" --clip idle@pwr --once swing@gear
+
+# Low-level conversion for custom code mods or NPC expansion packs
 node tools/osm-sdk.mjs convert-glb ./character.glb --out ./rig_custom.osmm --anims ./anims
+
+# Animations of the standard body
+node tools/osm-sdk.mjs convert-glb ./idle.glb --canonical --anims ./anims
 
 # Compile a JSON clip specification into a validated binary .osma file
 node tools/osm-sdk.mjs compile-anim ./idle.json --out ./anim_idle.osma
 ```
 
-Reference a rig on a ship part with `#osm1-model-<pack>-<id>[-t<trigger>]`.
+A ready-to-load animated sample pack lives in `examples/samplerig/`. Reference a rig on a ship part with `#osm1-model-<pack>-<id>[-t<trigger>]`.
 
 ---
 
@@ -240,7 +259,7 @@ Scaffold any of the four data-only pack types from `templates/`:
 |---|---|---|
 | `voice-pack` | `voice` | `mod.json`, `voice.json` (19 events grouped across alerts, combat/shields, hull/systems, resources, FTL), `.ogg`/`.wav` variants (`1`–`16`), `4 MiB` clip / `32 MiB` pack limits |
 | `klaxon-pack` | `klaxon` | `mod.json`, `klaxon.json` (7 events), `.ogg`/`.wav` variants, loop flags |
-| `model-pack` | `models` | `mod.json`, `models.json`, `.osmm` v1/v2 meshes, `.osma` clips, `.png` textures, rig tree (`offset`, `pivot`, `emissive`, `double_sided`, `motion`, `light`), `50,000` tris/skeletal rig, `200,000` tris / `32 MiB` pack limits |
+| `model-pack` | `models` | `mod.json`, `models.json`, `.osmm` v1 or v2 meshes, `.osma` clips, `.png` textures, rig tree (`clips`, `offset`, `pivot`, `emissive`, `double_sided`, `motion`, `light`), `50,000` tris/skeletal rig, `200,000` tris / `32 MiB` pack limits (see also `examples/samplerig/`) |
 | `display-pack` | `displays` | `mod.json`, `displays.json`, multi-look palettes (with high-contrast `h` variant), hologram `projection` settings, and all 7 widgets |
 
 ```bash

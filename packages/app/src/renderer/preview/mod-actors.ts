@@ -17,7 +17,16 @@ import type { FigureArchetypeAnswer } from '../../shared/doc-protocol';
 import { MAX_ARCHETYPE_VRAM_BYTES, MAX_OSMM_JOINTS } from '../../shared/mods/limits';
 import { parseOsma, type OsmaClipData } from '../../shared/mods/osma';
 import type { ModActorBatchCmd, ModActorInstance } from '../../shared/mods/protocol';
-import { parseOsmmV2, type OsmmV2Joint, type OsmmV2MeshData } from '../mods/osmm-mesh';
+import { parseOsmmV2, type OsmmV2MeshData } from '../mods/osmm-mesh';
+import {
+  evaluateCustomRigSkin,
+  frameBlend,
+  interpolate3x4,
+  mul3x4,
+  sampleClipJoint,
+  sanitizeBone,
+  writeIdentity3x4,
+} from '../mods/rig-player';
 import { pixelTexture } from '../view/game-pictures';
 import { aboardUniforms } from '../view/room-light';
 import type { ShipScene } from '../view/ship-scene';
@@ -25,166 +34,13 @@ import { ACTOR_ROW, skinMesh } from './figure-material';
 import { layActorRow } from './people';
 
 const OSM_FRAME_SHIP = 1;
+const OSM_ACTOR_TWO_SIDED = 128;
+const OSM_ACTOR_GLOW = 256;
 const DOMINANT_HAND_BONE = 26; // Right hand slot in DhDNA 61-bone table (left: 23..25, right: 26..28).
-const RIG_ROW = MAX_OSMM_JOINTS * 3 + 4;
-const MIN_BONE_SCALE = 1e-4;
+const RIG_ROW = MAX_OSMM_JOINTS * 3 + 5;
 const HALF_PI = Math.PI * 0.5;
 
-/* ---- TRS interpolation, head aim, and hierarchical skinning ---- */
-
-function writeIdentity3x4(out: Float32Array, off: number): void {
-  out[off] = 1; out[off + 1] = 0; out[off + 2] = 0; out[off + 3] = 0;
-  out[off + 4] = 0; out[off + 5] = 1; out[off + 6] = 0; out[off + 7] = 0;
-  out[off + 8] = 0; out[off + 9] = 0; out[off + 10] = 1; out[off + 11] = 0;
-}
-
-/** Sanitizes a row-major `3x4` bone matrix matching `core-rs/rust/src/figure/osma.rs` (`sanitize_bone`). */
-function sanitizeBone(src: ArrayLike<number>, so: number, out: Float32Array, oo: number): void {
-  let allFinite = true;
-  for (let k = 0; k < 12; k++) {
-    const v = src[so + k]!;
-    if (!Number.isFinite(v)) {
-      allFinite = false;
-      break;
-    }
-    out[oo + k] = v;
-  }
-  if (!allFinite) {
-    writeIdentity3x4(out, oo);
-    return;
-  }
-  for (let c = 0; c < 3; c++) {
-    const x = out[oo + c]!;
-    const y = out[oo + 4 + c]!;
-    const z = out[oo + 8 + c]!;
-    const len = Math.hypot(x, y, z);
-    if (!Number.isFinite(len) || len < MIN_BONE_SCALE) {
-      out[oo + c] = c === 0 ? 1 : 0;
-      out[oo + 4 + c] = c === 1 ? 1 : 0;
-      out[oo + 8 + c] = c === 2 ? 1 : 0;
-    }
-  }
-}
-
-function mul3x4(a: ArrayLike<number>, ao: number, b: ArrayLike<number>, bo: number, out: Float32Array, oo: number): void {
-  const a00 = a[ao]!, a01 = a[ao + 1]!, a02 = a[ao + 2]!, a03 = a[ao + 3]!;
-  const a10 = a[ao + 4]!, a11 = a[ao + 5]!, a12 = a[ao + 6]!, a13 = a[ao + 7]!;
-  const a20 = a[ao + 8]!, a21 = a[ao + 9]!, a22 = a[ao + 10]!, a23 = a[ao + 11]!;
-  const b00 = b[bo]!, b01 = b[bo + 1]!, b02 = b[bo + 2]!, b03 = b[bo + 3]!;
-  const b10 = b[bo + 4]!, b11 = b[bo + 5]!, b12 = b[bo + 6]!, b13 = b[bo + 7]!;
-  const b20 = b[bo + 8]!, b21 = b[bo + 9]!, b22 = b[bo + 10]!, b23 = b[bo + 11]!;
-  out[oo] = a00 * b00 + a01 * b10 + a02 * b20;
-  out[oo + 1] = a00 * b01 + a01 * b11 + a02 * b21;
-  out[oo + 2] = a00 * b02 + a01 * b12 + a02 * b22;
-  out[oo + 3] = a00 * b03 + a01 * b13 + a02 * b23 + a03;
-  out[oo + 4] = a10 * b00 + a11 * b10 + a12 * b20;
-  out[oo + 5] = a10 * b01 + a11 * b11 + a12 * b21;
-  out[oo + 6] = a10 * b02 + a11 * b12 + a12 * b22;
-  out[oo + 7] = a10 * b03 + a11 * b13 + a12 * b23 + a13;
-  out[oo + 8] = a20 * b00 + a21 * b10 + a22 * b20;
-  out[oo + 9] = a20 * b01 + a21 * b11 + a22 * b21;
-  out[oo + 10] = a20 * b02 + a21 * b12 + a22 * b22;
-  out[oo + 11] = a20 * b03 + a21 * b13 + a22 * b23 + a23;
-}
-
-const tmpQuatA = new THREE.Quaternion();
-const tmpQuatB = new THREE.Quaternion();
-const tmpQuatOut = new THREE.Quaternion();
-const tmpMatA = new THREE.Matrix4();
-const tmpPosA = new THREE.Vector3();
-const tmpScaleA = new THREE.Vector3();
-const tmpPosB = new THREE.Vector3();
-const tmpScaleB = new THREE.Vector3();
-const tmpBoneScratch = new Float32Array(12);
-const tmpBoneSanA = new Float32Array(12);
-const tmpBoneSanB = new Float32Array(12);
-
-function interpolate3x4(a: ArrayLike<number>, ao: number, b: ArrayLike<number>, bo: number, t: number, out: Float32Array, oo: number): void {
-  if (t <= 0) {
-    sanitizeBone(a, ao, out, oo);
-    return;
-  }
-  if (t >= 1) {
-    sanitizeBone(b, bo, out, oo);
-    return;
-  }
-  sanitizeBone(a, ao, tmpBoneSanA, 0);
-  sanitizeBone(b, bo, tmpBoneSanB, 0);
-  tmpMatA.set(
-    tmpBoneSanA[0]!, tmpBoneSanA[1]!, tmpBoneSanA[2]!, tmpBoneSanA[3]!,
-    tmpBoneSanA[4]!, tmpBoneSanA[5]!, tmpBoneSanA[6]!, tmpBoneSanA[7]!,
-    tmpBoneSanA[8]!, tmpBoneSanA[9]!, tmpBoneSanA[10]!, tmpBoneSanA[11]!,
-    0, 0, 0, 1,
-  );
-  tmpMatA.decompose(tmpPosA, tmpQuatA, tmpScaleA);
-  tmpMatA.set(
-    tmpBoneSanB[0]!, tmpBoneSanB[1]!, tmpBoneSanB[2]!, tmpBoneSanB[3]!,
-    tmpBoneSanB[4]!, tmpBoneSanB[5]!, tmpBoneSanB[6]!, tmpBoneSanB[7]!,
-    tmpBoneSanB[8]!, tmpBoneSanB[9]!, tmpBoneSanB[10]!, tmpBoneSanB[11]!,
-    0, 0, 0, 1,
-  );
-  tmpMatA.decompose(tmpPosB, tmpQuatB, tmpScaleB);
-  tmpQuatOut.copy(tmpQuatA).slerp(tmpQuatB, t);
-  tmpPosA.lerp(tmpPosB, t);
-  tmpScaleA.lerp(tmpScaleB, t);
-  tmpScaleA.x = Math.max(MIN_BONE_SCALE, tmpScaleA.x);
-  tmpScaleA.y = Math.max(MIN_BONE_SCALE, tmpScaleA.y);
-  tmpScaleA.z = Math.max(MIN_BONE_SCALE, tmpScaleA.z);
-  tmpMatA.compose(tmpPosA, tmpQuatOut, tmpScaleA);
-  const e = tmpMatA.elements;
-  out[oo] = e[0]!; out[oo + 1] = e[4]!; out[oo + 2] = e[8]!; out[oo + 3] = e[12]!;
-  out[oo + 4] = e[1]!; out[oo + 5] = e[5]!; out[oo + 6] = e[9]!; out[oo + 7] = e[13]!;
-  out[oo + 8] = e[2]!; out[oo + 9] = e[6]!; out[oo + 10] = e[10]!; out[oo + 11] = e[14]!;
-}
-
-function trsTo3x4(jt: OsmmV2Joint, out: Float32Array, oo: number): void {
-  tmpPosA.set(jt.restPos[0] ?? 0, jt.restPos[1] ?? 0, jt.restPos[2] ?? 0);
-  const qx = jt.restRot[0] ?? 0;
-  const qy = jt.restRot[1] ?? 0;
-  const qz = jt.restRot[2] ?? 0;
-  const qw = jt.restRot[3] ?? 1;
-  const qLenSq = qx * qx + qy * qy + qz * qz + qw * qw;
-  if (!Number.isFinite(qLenSq) || qLenSq < 1e-12) {
-    tmpQuatA.set(0, 0, 0, 1);
-  } else {
-    tmpQuatA.set(qx, qy, qz, qw).normalize();
-  }
-  tmpScaleA.set(
-    Math.max(MIN_BONE_SCALE, jt.restScale[0] ?? 1),
-    Math.max(MIN_BONE_SCALE, jt.restScale[1] ?? 1),
-    Math.max(MIN_BONE_SCALE, jt.restScale[2] ?? 1),
-  );
-  tmpMatA.compose(tmpPosA, tmpQuatA, tmpScaleA);
-  const e = tmpMatA.elements;
-  out[oo] = e[0]!; out[oo + 1] = e[4]!; out[oo + 2] = e[8]!; out[oo + 3] = e[12]!;
-  out[oo + 4] = e[1]!; out[oo + 5] = e[5]!; out[oo + 6] = e[9]!; out[oo + 7] = e[13]!;
-  out[oo + 8] = e[2]!; out[oo + 9] = e[6]!; out[oo + 10] = e[10]!; out[oo + 11] = e[14]!;
-}
-
-function frameBlend(clip: OsmaClipData, phase: number): readonly [number, number, number] {
-  if (clip.frames <= 1) return [0, 0, 0];
-  const p = Number.isFinite(phase) ? phase : 0;
-  if (clip.looping) {
-    const wrapped = ((p % 1) + 1) % 1;
-    const f = wrapped * clip.frames;
-    const f0 = Math.floor(f) % clip.frames;
-    const f1 = (f0 + 1) % clip.frames;
-    return [f0, f1, f - Math.floor(f)];
-  }
-  const clamped = Math.max(0, Math.min(1, p));
-  const maxI = clip.frames - 1;
-  const f = clamped * maxI;
-  const f0 = Math.min(maxI, Math.floor(f));
-  const f1 = Math.min(maxI, f0 + 1);
-  return [f0, f1, Math.max(0, Math.min(1, f - f0))];
-}
-
-function sampleClipJoint(clip: OsmaClipData, f0: number, f1: number, t: number, j: number, out: Float32Array, oo: number): void {
-  const jc = clip.jointCount;
-  const ao = (f0 * jc + j) * 12;
-  const bo = (f1 * jc + j) * 12;
-  interpolate3x4(clip.poses, ao, clip.poses, bo, t, out, oo);
-}
+/* ---- Head aim ---- */
 
 function rotateBoneAboutPivot(
   bones: Float32Array,
@@ -279,6 +135,7 @@ varying vec3 vP;
 varying vec3 vN;
 varying vec2 vUv;
 varying vec4 vLight;
+varying vec3 vGlow;
 
 vec4 rigCell(int x) { return texelFetch(rigData, ivec2(x, gl_InstanceID), 0); }
 
@@ -303,6 +160,7 @@ void main() {
   vN = normalize(mat3(modelViewMatrix) * vec3(dot(px.xyz, n), dot(py.xyz, n), dot(pz.xyz, n)));
   vUv = uv;
   vLight = rigCell(${MAX_OSMM_JOINTS * 3 + 3});
+  vGlow = rigCell(${MAX_OSMM_JOINTS * 3 + 4}).rgb;
   gl_Position = projectionMatrix * eye;
 }
 `;
@@ -315,14 +173,16 @@ varying vec3 vP;
 varying vec3 vN;
 varying vec2 vUv;
 varying vec4 vLight;
+varying vec3 vGlow;
 
 void main() {
   vec4 c = texture2D(rigMap, vUv);
   if (c.a < 0.15) discard;
   vec3 N = normalize(vN);
+  if (!gl_FrontFacing) N = -N;
   float ndl = max(0.0, dot(N, alSunAt));
   vec3 light = vLight.rgb * 0.5 + vLight.rgb * 0.5 * (N.z * 0.5 + 0.5) + alSunColour * vLight.a * ndl;
-  gl_FragColor = vec4(c.rgb * min(clamp(light, 0.0, 1.2), 1.5), 1.0);
+  gl_FragColor = vec4(c.rgb * (clamp(light, 0.0, 1.2) + vGlow), 1.0);
 }
 `;
 
@@ -791,12 +651,16 @@ interface RigArchetypeEntry {
   readonly handle: number;
   readonly group: THREE.Group;
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  readonly meshTwoSided: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   readonly texture: THREE.Texture | null;
   readonly rig: OsmmV2MeshData;
   readonly vramBytes: number;
   rows: Float32Array;
   readonly dataTex: { value: THREE.DataTexture | null };
   count: number;
+  rowsTwoSided: Float32Array;
+  readonly dataTexTwoSided: { value: THREE.DataTexture | null };
+  countTwoSided: number;
 }
 
 type ArchetypeEntry = SpeciesArchetypeEntry | RigArchetypeEntry;
@@ -862,9 +726,20 @@ export class ModActors {
   /** Test & debug accessor for the last uploaded instance texture buffer of `handle`. */
   getInstanceRowSnapshot(handle: number): Float32Array | null {
     const entry = this.entries.get(handle);
-    if (!entry || entry.count === 0) return null;
-    const rowLen = (entry.kind === 'species' ? ACTOR_ROW : RIG_ROW) * 4;
-    return entry.rows.slice(0, entry.count * rowLen);
+    if (!entry) return null;
+    if (entry.kind === 'species') {
+      if (entry.count === 0) return null;
+      return entry.rows.slice(0, entry.count * ACTOR_ROW * 4);
+    }
+    const total = entry.count + entry.countTwoSided;
+    if (total === 0) return null;
+    const rowLen = RIG_ROW * 4;
+    if (entry.countTwoSided === 0) return entry.rows.slice(0, entry.count * rowLen);
+    if (entry.count === 0) return entry.rowsTwoSided.slice(0, entry.countTwoSided * rowLen);
+    const out = new Float32Array(total * rowLen);
+    out.set(entry.rows.subarray(0, entry.count * rowLen), 0);
+    out.set(entry.rowsTwoSided.subarray(0, entry.countTwoSided * rowLen), entry.count * rowLen);
+    return out;
   }
 
   /** Test & debug accessor for the active prop mesh matrix at `index`. */
@@ -950,38 +825,54 @@ export class ModActors {
     if (this.vramUsed - existingBytes + bytes > this.maxVramBytes) return 0;
 
     this.freeArchetype(handle);
-    const geo = new THREE.InstancedBufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(rig.positions, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(rig.normals, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(rig.uvs, 2));
+    const posAttr = new THREE.BufferAttribute(rig.positions, 3);
+    const nrmAttr = new THREE.BufferAttribute(rig.normals, 3);
+    const uvAttr = new THREE.BufferAttribute(rig.uvs, 2);
     const bIdx = new Float32Array(rig.boneIdx.length);
     const bWt = new Float32Array(rig.boneWt.length);
     for (let i = 0; i < rig.boneIdx.length; i++) bIdx[i] = rig.boneIdx[i]!;
     for (let i = 0; i < rig.boneWt.length; i++) bWt[i] = rig.boneWt[i]! / 255;
-    geo.setAttribute('boneIndex', new THREE.BufferAttribute(bIdx, 4));
-    geo.setAttribute('boneWeight', new THREE.BufferAttribute(bWt, 4));
-    geo.setIndex(new THREE.BufferAttribute(rig.indices, 1));
-    geo.instanceCount = 0;
+    const boneIdxAttr = new THREE.BufferAttribute(bIdx, 4);
+    const boneWtAttr = new THREE.BufferAttribute(bWt, 4);
+    const indexAttr = new THREE.BufferAttribute(rig.indices, 1);
+
+    const makeGeo = (): THREE.InstancedBufferGeometry => {
+      const g = new THREE.InstancedBufferGeometry();
+      g.setAttribute('position', posAttr);
+      g.setAttribute('normal', nrmAttr);
+      g.setAttribute('uv', uvAttr);
+      g.setAttribute('boneIndex', boneIdxAttr);
+      g.setAttribute('boneWeight', boneWtAttr);
+      g.setIndex(indexAttr);
+      g.instanceCount = 0;
+      return g;
+    };
 
     const tex = texture ? pixelTexture(texture, false) : null;
     const fallbackTex = tex ?? pixelTexture({ w: 1, h: 1, px: Uint8Array.of(200, 200, 200, 255) }, false);
     const dataTex = { value: null as THREE.DataTexture | null };
+    const dataTexTwoSided = { value: null as THREE.DataTexture | null };
     const { alSunAt, alSunColour } = aboardUniforms();
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: RIG_VERTEX,
-      fragmentShader: RIG_FRAGMENT,
-      uniforms: { alSunAt, alSunColour, rigData: dataTex, rigMap: { value: fallbackTex } },
-      side: THREE.FrontSide,
-      depthWrite: true,
-      toneMapped: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
+    const makeMat = (side: THREE.Side, dt: { value: THREE.DataTexture | null }): THREE.ShaderMaterial =>
+      new THREE.ShaderMaterial({
+        vertexShader: RIG_VERTEX,
+        fragmentShader: RIG_FRAGMENT,
+        uniforms: { alSunAt, alSunColour, rigData: dt, rigMap: { value: fallbackTex } },
+        side,
+        depthWrite: true,
+        toneMapped: false,
+      });
+    const mesh = new THREE.Mesh(makeGeo(), makeMat(THREE.FrontSide, dataTex));
     mesh.frustumCulled = false;
     mesh.raycast = () => undefined;
+    const meshTwoSided = new THREE.Mesh(makeGeo(), makeMat(THREE.DoubleSide, dataTexTwoSided));
+    meshTwoSided.frustumCulled = false;
+    meshTwoSided.visible = false;
+    meshTwoSided.raycast = () => undefined;
     const group = new THREE.Group();
     group.name = `mod actor rig ${handle}`;
     group.visible = false;
-    group.add(mesh);
+    group.add(mesh, meshTwoSided);
     this.d.scene.addToRun(group);
 
     this.entries.set(handle, {
@@ -989,12 +880,16 @@ export class ModActors {
       handle,
       group,
       mesh,
+      meshTwoSided,
       texture: fallbackTex,
       rig,
       vramBytes: bytes,
       rows: new Float32Array(0),
       dataTex,
       count: 0,
+      rowsTwoSided: new Float32Array(0),
+      dataTexTwoSided,
+      countTwoSided: 0,
     });
     this.vramUsed += bytes;
     return 1;
@@ -1014,8 +909,11 @@ export class ModActors {
       }
       for (const t of entry.textures) t.dispose();
     } else {
+      entry.dataTexTwoSided.value?.dispose();
       entry.mesh.geometry.dispose();
       entry.mesh.material.dispose();
+      entry.meshTwoSided.geometry.dispose();
+      entry.meshTwoSided.material.dispose();
       entry.texture?.dispose();
     }
   }
@@ -1032,7 +930,10 @@ export class ModActors {
   /** Evaluates `.osma` animations, uploads per-instance bone/place/light/accent rows, and updates pooled dominant-hand prop meshes. */
   draw(): void {
     if (this.disposed) return;
-    for (const entry of this.entries.values()) entry.count = 0;
+    for (const entry of this.entries.values()) {
+      entry.count = 0;
+      if (entry.kind === 'rig') entry.countTwoSided = 0;
+    }
     this.actorPositions.clear();
     this.activePropCount = 0;
 
@@ -1064,13 +965,19 @@ export class ModActors {
     else if (this.activePropCount === 0 && this.propsGroup.parent) this.propsGroup.removeFromParent();
 
     for (const entry of this.entries.values()) {
-      entry.group.visible = entry.count > 0;
       if (entry.kind === 'species') {
+        entry.group.visible = entry.count > 0;
         for (const m of entry.meshes) m.geometry.instanceCount = entry.count;
+        if (entry.count > 0 && entry.dataTex.value) entry.dataTex.value.needsUpdate = true;
       } else {
+        entry.mesh.visible = entry.count > 0;
         entry.mesh.geometry.instanceCount = entry.count;
+        if (entry.count > 0 && entry.dataTex.value) entry.dataTex.value.needsUpdate = true;
+        entry.meshTwoSided.visible = entry.countTwoSided > 0;
+        entry.meshTwoSided.geometry.instanceCount = entry.countTwoSided;
+        if (entry.countTwoSided > 0 && entry.dataTexTwoSided.value) entry.dataTexTwoSided.value.needsUpdate = true;
+        entry.group.visible = entry.count > 0 || entry.countTwoSided > 0;
       }
-      if (entry.count > 0 && entry.dataTex.value) entry.dataTex.value.needsUpdate = true;
     }
   }
 
@@ -1210,36 +1117,17 @@ export class ModActors {
   private evaluateRigBones(rig: OsmmV2MeshData, inst: ModActorInstance): void {
     const clipA = inst.clipA > 0 ? this.clips.get(inst.clipA) : undefined;
     const clipB = inst.clipB > 0 ? this.clips.get(inst.clipB) : undefined;
-    const hasA = clipA !== undefined && clipA.jointMode === 1;
-    const hasB = clipB !== undefined && clipB.jointMode === 1;
-    const [fa0, fa1, ta] = hasA ? frameBlend(clipA, inst.phaseA) : [0, 0, 0];
-    const [fb0, fb1, tb] = hasB ? frameBlend(clipB, inst.phaseB) : [0, 0, 0];
-    const w = Number.isFinite(inst.blend) ? Math.max(0, Math.min(1, inst.blend)) : 0;
-
-    for (let j = 0; j < rig.jointCount; j++) {
-      const jt = rig.joints[j]!;
-      const lo = j * 12;
-      const ia = hasA ? clipA.jointNames.indexOf(jt.name) : -1;
-      const ib = hasB ? clipB.jointNames.indexOf(jt.name) : -1;
-      if (ia >= 0) sampleClipJoint(clipA!, fa0, fa1, ta, ia, this.tmpRigLocal, lo);
-      else trsTo3x4(jt, this.tmpRigLocal, lo);
-
-      if (hasB && w > 0 && (ia >= 0 || ib >= 0)) {
-        if (ib >= 0) sampleClipJoint(clipB!, fb0, fb1, tb, ib, tmpBoneScratch, 0);
-        else trsTo3x4(jt, tmpBoneScratch, 0);
-        interpolate3x4(this.tmpRigLocal, lo, tmpBoneScratch, 0, w, this.tmpRigLocal, lo);
-      }
-
-      if (jt.parentIndex >= 0 && jt.parentIndex < j) {
-        mul3x4(this.tmpRigWorld, jt.parentIndex * 12, this.tmpRigLocal, lo, this.tmpRigWorld, lo);
-      } else {
-        for (let k = 0; k < 12; k++) this.tmpRigWorld[lo + k] = this.tmpRigLocal[lo + k]!;
-      }
-      mul3x4(this.tmpRigWorld, lo, jt.invBind, 0, this.tmpRigSkin, lo);
-    }
-    for (let j = rig.jointCount; j < MAX_OSMM_JOINTS; j++) {
-      writeIdentity3x4(this.tmpRigSkin, j * 12);
-    }
+    evaluateCustomRigSkin(
+      rig,
+      clipA,
+      inst.phaseA,
+      clipB,
+      inst.phaseB,
+      inst.blend,
+      this.tmpRigSkin,
+      this.tmpRigLocal,
+      this.tmpRigWorld,
+    );
   }
 
   private buildSpeciesEntry(
@@ -1403,22 +1291,55 @@ export class ModActors {
 
   private pushRigInstance(entry: RigArchetypeEntry, inst: ModActorInstance, skinBones: Float32Array): void {
     const rowLen = RIG_ROW * 4;
-    if ((entry.count + 1) * rowLen > entry.rows.length) {
-      const more = new Float32Array(Math.max(4, entry.count * 2) * rowLen);
-      more.set(entry.rows);
-      entry.rows = more;
-      entry.dataTex.value?.dispose();
-      entry.dataTex.value = new THREE.DataTexture(more, RIG_ROW, more.length / rowLen, THREE.RGBAFormat, THREE.FloatType);
+    const twoSided = (inst.flags & OSM_ACTOR_TWO_SIDED) !== 0;
+    let rows: Float32Array;
+    let idx: number;
+    if (twoSided) {
+      if ((entry.countTwoSided + 1) * rowLen > entry.rowsTwoSided.length) {
+        const more = new Float32Array(Math.max(4, entry.countTwoSided * 2) * rowLen);
+        more.set(entry.rowsTwoSided);
+        entry.rowsTwoSided = more;
+        entry.dataTexTwoSided.value?.dispose();
+        entry.dataTexTwoSided.value = new THREE.DataTexture(more, RIG_ROW, more.length / rowLen, THREE.RGBAFormat, THREE.FloatType);
+      }
+      rows = entry.rowsTwoSided;
+      idx = entry.countTwoSided++;
+    } else {
+      if ((entry.count + 1) * rowLen > entry.rows.length) {
+        const more = new Float32Array(Math.max(4, entry.count * 2) * rowLen);
+        more.set(entry.rows);
+        entry.rows = more;
+        entry.dataTex.value?.dispose();
+        entry.dataTex.value = new THREE.DataTexture(more, RIG_ROW, more.length / rowLen, THREE.RGBAFormat, THREE.FloatType);
+      }
+      rows = entry.rows;
+      idx = entry.count++;
     }
-    const start = entry.count++ * rowLen;
-    entry.rows.set(skinBones.subarray(0, MAX_OSMM_JOINTS * 12), start);
+    const start = idx * rowLen;
+    rows.set(skinBones.subarray(0, MAX_OSMM_JOINTS * 12), start);
     const p = start + MAX_OSMM_JOINTS * 3 * 4;
-    for (let k = 0; k < 12; k++) entry.rows[p + k] = inst.xform[k] ?? (k % 5 === 0 ? 1 : 0);
+    for (let k = 0; k < 12; k++) rows[p + k] = inst.xform[k] ?? (k % 5 === 0 ? 1 : 0);
     const l = p + 12;
-    entry.rows[l] = inst.light[0] >= 0 ? inst.light[0] : 0.75;
-    entry.rows[l + 1] = inst.light[1] >= 0 ? inst.light[1] : 0.75;
-    entry.rows[l + 2] = inst.light[2] >= 0 ? inst.light[2] : 0.75;
-    entry.rows[l + 3] = inst.light[3] >= 0 ? inst.light[3] : 0.5;
+    const glow = (inst.flags & OSM_ACTOR_GLOW) !== 0;
+    if (glow) {
+      rows[l] = 0.75;
+      rows[l + 1] = 0.75;
+      rows[l + 2] = 0.75;
+      rows[l + 3] = inst.light[3] >= 0 ? inst.light[3] : 0.5;
+      rows[l + 4] = inst.light[0] > 0 ? inst.light[0] : 0;
+      rows[l + 5] = inst.light[1] > 0 ? inst.light[1] : 0;
+      rows[l + 6] = inst.light[2] > 0 ? inst.light[2] : 0;
+      rows[l + 7] = 0;
+    } else {
+      rows[l] = inst.light[0] >= 0 ? inst.light[0] : 0.75;
+      rows[l + 1] = inst.light[1] >= 0 ? inst.light[1] : 0.75;
+      rows[l + 2] = inst.light[2] >= 0 ? inst.light[2] : 0.75;
+      rows[l + 3] = inst.light[3] >= 0 ? inst.light[3] : 0.5;
+      rows[l + 4] = 0;
+      rows[l + 5] = 0;
+      rows[l + 6] = 0;
+      rows[l + 7] = 0;
+    }
   }
 
   private attachProp(

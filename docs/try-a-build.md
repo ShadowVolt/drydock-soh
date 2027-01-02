@@ -1,6 +1,6 @@
 # Feedback and bug reports
 
-Here is what to test in Drydock 2.0 and how to file a clear, privacy-safe bug report. No programming background is needed.
+Here is what to test in Drydock and how to file a clear, privacy-safe bug report. No programming background is needed.
 
 To grab a build, see [Download](../README.md#download).
 

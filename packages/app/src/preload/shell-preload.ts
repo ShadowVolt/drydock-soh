@@ -64,6 +64,7 @@ const modsBridge: ModsBridge = {
   readStagedMusic: (modId, optionId, relName) => ipcRenderer.invoke(MODS_CHANNELS.readStagedMusic, modId, optionId, relName),
   setDisplayOwner: (kind, modId) => ipcRenderer.invoke(MODS_CHANNELS.setDisplayOwner, kind, modId),
   setHideUnnamedSystems: (hide) => ipcRenderer.invoke(MODS_CHANNELS.setHideUnnamedSystems, hide),
+  setUseXwayland: (useXwayland) => ipcRenderer.invoke(MODS_CHANNELS.setUseXwayland, useXwayland),
   setModOverlays: (on) => ipcRenderer.send(MOD_OVERLAYS_CHANNEL, on === true),
   onModOverlays: (fn) => {
     const wrapped = (_e: IpcRendererEvent, on: boolean): void => fn(on !== false);

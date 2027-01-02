@@ -3,7 +3,7 @@
 // Drydock's core in Rust, built from rust/ (see README.md).
 
 /** The sha256 of core-rs.wasm. */
-export const CORE_RS_WASM_SHA256 = '5750b7cd8b729b20dcebcd0928e3f229c28c33d37a2c8a208925ced1684e9b70';
+export const CORE_RS_WASM_SHA256 = '40be180cb69f0c0c979b513604634ae6284a87424015f60cd89d7852f654f5fd';
 
 /** The sha256 of core-rs-harness.wasm, the harness module (read from its file, in Node only). */
-export const CORE_RS_HARNESS_WASM_SHA256 = 'c67a04e27820f41f9a9503f20bc2783a270e1ec6b4cc51d574613b6857f08b85';
+export const CORE_RS_HARNESS_WASM_SHA256 = '20e670afb95f192a26cf70848e695af3975ee5d9dffecc1bbf11c0d233a1f191';

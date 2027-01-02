@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "api": [
     1,
-    1
+    3
   ],
   "kind": "mod",
   "default_enabled": false,
@@ -288,7 +288,8 @@
     "parts",
     "lights",
     "packs",
-    "effects"
+    "effects",
+    "actors"
   ],
   "native": "part-fx.dll",
   "native_linux": "part-fx.so",
@@ -342,8 +343,8 @@
   ],
   "mixins": [],
   "files": {
-    "part-fx.dll": "27f37aa0b03a86eaf3cfbc436f7cdf180dbdfca494567412214beb3a8fad374d",
-    "part-fx.so": "d8416e5c8a46e83b03897cbfa3867f52922e67599eccac9be00109da430243d8",
-    "part-fx.wasm": "3282be81c7f48ef72a9f57c53b6b690474b180267dfa028e2068ee4d048858a2"
+    "part-fx.dll": "ec2c1cfa74ea2c74a2f95a9bc8d662381a5ed37a09dcea8f7008365d58889c04",
+    "part-fx.so": "c6356c1e7cdf35f2d8aa62758ced01b6e6d035de0ed5434f6030a4eb90a5da9f",
+    "part-fx.wasm": "67a5c398bcc9a214afaa1e7c38837f21cdd0f779ff5d75ff757c1405abc35819"
   }
 }

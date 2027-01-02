@@ -1,6 +1,6 @@
 # Drydock Documentation
 
-Index of user guides, modding docs, AI assistant guides, and contributor references for Drydock 2.0.
+Index of user guides, modding docs, AI assistant guides, and contributor references for Drydock.
 
 ## Start Here
 
@@ -23,7 +23,7 @@ Index of user guides, modding docs, AI assistant guides, and contributor referen
 
 ## Modding (OSM API 1.3)
 
-- [Mods and Play with Mods](guide/mods.md) — installing, placing, bundling, and testing mods inside Drydock.
+- [Mods and Play with Mods](guide/mods.md) — installing, placing, bundling, portable WebAssembly mods, animated `.osmm` v2 rigs, and testing mods inside Drydock.
 - [Drydock Mods on GitHub](https://github.com/ShadowVolt/drydock-mods) — the osm.h header, JSON schemas, the osm-sdk CLI, 9 starter templates, dual-platform hook loader, and the full authoring handbook (also offline under **Help › Mod Authoring Guide**).
 
 ## AI Assistance & MCP

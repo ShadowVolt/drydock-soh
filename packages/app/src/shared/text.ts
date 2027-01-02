@@ -7447,6 +7447,9 @@ const BASE = {
     orbits: {
       0: 'Random', 1: 'Upright', 2: 'Upside down', 3: 'Nose down', 4: 'Tail down', 5: 'Port side down', 6: 'Starboard side down',
     } as Readonly<Record<number, string>>,
+    npcCrew: 'NPC Crew',
+    npcCrewAuto: 'Auto',
+    npcCrewTip: 'NPC crew count from 0 to 120, or Auto.',
     /** The undo steps' names. */
     label: {
       name: 'Set ship name',
@@ -7456,6 +7459,7 @@ const BASE = {
       streamlining: (name: string) => `Streamlining: ${name}`,
       landing: (name: string) => `Landing orientation: ${name}`,
       orbit: (name: string) => `Orbit orientation: ${name}`,
+      npcCrew: (count: string) => `NPC Crew: ${count}`,
     },
     namedFromFile: (name: string) => `The ship had no name, so it is now called ${name}, after its file. Undo takes the name off again.`,
   },
@@ -9228,6 +9232,8 @@ const BASE = {
       serversHint: 'One private IPv4 address per line (10.x, 172.16-31.x, or 192.168.x).',
       saveServers: 'Save Allowlist',
       serversSaved: 'Allowlist saved.',
+      linuxDisplayLabel: 'Linux Display',
+      useXwayland: 'Use XWayland (X11)',
       logLabel: 'Mod loader log',
       openLog: 'Open Log File',
       logEmpty: 'No log lines yet.',

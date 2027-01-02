@@ -295,6 +295,61 @@ export async function pickTarget(): Promise<PickedTarget> {
   return picked.reason === 'cancelled' ? null : { refused: picked.reason };
 }
 
+/** The part of an element `requestPointerLockWithFallback` calls. */
+export interface PointerLockTarget {
+  requestPointerLock(options?: PointerLockOptions): unknown;
+}
+
+/** Whether unadjusted (raw) pointer movement is still requested and whether the browser refused lock. */
+export interface PointerLockState {
+  raw: boolean;
+  refused: boolean;
+}
+
+/**
+ * Requests pointer lock on `target`, preferring unadjusted movement while `state.raw` is true.
+ * If `{ unadjustedMovement: true }` rejects (for any error, not only NotSupportedError — Ozone Wayland can reject
+ * with SecurityError or a generic Error), retries plain `requestPointerLock()` once. Clears `state.raw = false`
+ * only if the plain fallback actually succeeds, so a transient double-rejection (e.g. post-Esc cooldown) preserves
+ * `state.raw` for the next click. Marks `state.refused = true` only when the plain request also rejects while
+ * `stillWanted()` remains true.
+ */
+export function requestPointerLockWithFallback(
+  target: PointerLockTarget | null | undefined,
+  state: PointerLockState,
+  stillWanted: () => boolean,
+): void {
+  if (!target) return;
+  const attempt = (useRaw: boolean, fallingBack: boolean): void => {
+    try {
+      const p = target.requestPointerLock(useRaw ? { unadjustedMovement: true } : undefined);
+      if (!(p instanceof Promise)) {
+        if (fallingBack) state.raw = false;
+        return;
+      }
+      p.then(
+        () => {
+          if (fallingBack) state.raw = false;
+        },
+        () => {
+          if (!stillWanted()) return;
+          if (useRaw) {
+            attempt(false, true);
+          } else {
+            state.refused = true;
+          }
+        },
+      );
+    } catch {
+      if (useRaw && stillWanted()) {
+        attempt(false, true);
+      }
+      // no lock: it goes on without
+    }
+  };
+  attempt(state.raw, false);
+}
+
 export class PreviewMode {
   /** 'starting' from the key until the ship can be drawn without a stop and its first picture is there (`open`); 'paused' stands still until a click or a key. */
   private state: 'off' | 'starting' | 'running' | 'paused' = 'off';
@@ -338,8 +393,8 @@ export class PreviewMode {
   private behind: ReadonlySet<number> = new Set();
   /** The keys of the walk that went down before it began, and are down still. */
   private readonly early = new Map<string, ActionId>();
-  /** The browser refused the pointer, as it does after Esc until a click: the screen says to click. */
-  private refused = false;
+  /** Whether unadjusted movement is tried and whether the browser refused the pointer (as after Esc until a click). */
+  private readonly pointerLock: PointerLockState = { raw: true, refused: false };
   /** A ship's thread that is started and not yet part of the run. */
   private unowned: PreviewPort | null = null;
   /** The page round the view, out of sight while it runs. */
@@ -442,6 +497,8 @@ export class PreviewMode {
     this.lastFrame = null;
     this.toggled = false;
     this.handKey = null;
+    this.pointerLock.raw = true;
+    this.pointerLock.refused = false;
     this.choosing = 0;
     this.people = [];
     this.behind = new Set();
@@ -741,6 +798,7 @@ export class PreviewMode {
           floorVerts: m.walk.floorVerts,
           barriers: m.walk.barriers,
           barrierVerts: m.walk.barrierVerts,
+          roomGrids: m.walk.roomGrids,
           serverActors: m.walk.serverActors,
         });
         return;
@@ -1343,7 +1401,7 @@ export class PreviewMode {
       }
     }
     r.hud.locate(this.circleAt(), this.d.viewport.cssSize[1]);
-    r.hud.overView(this.openWindow !== null, this.refused && !this.locked && !this.free);
+    r.hud.overView(this.openWindow !== null, this.pointerLock.refused && !this.locked && !this.free);
     this.d.viewport.render();
   }
 
@@ -1800,8 +1858,8 @@ export class PreviewMode {
         }
         else {
           // One refused before is asked for again. The click that the screen asked for takes the pointer and fires nothing.
-          const asked = this.refused && !this.locked;
-          this.refused = false;
+          const asked = this.pointerLock.refused && !this.locked;
+          this.pointerLock.refused = false;
           if (!this.locked) this.takePointer();
           // The left button is a turret's trigger (CI_FireItem, OpenShoresMain@063e763 src/lib/atom/entities/actors/daperson.cpp:209-212, :387-389).
           if (button === 0 && !asked) this.safely(() => this.pull('Mouse0'));
@@ -1831,7 +1889,7 @@ export class PreviewMode {
       const now = document.pointerLockElement === this.canvas && this.canvas !== null;
       const was = this.locked;
       this.locked = now;
-      if (now) this.refused = false;
+      if (now) this.pointerLock.refused = false;
       if (now && this.free) return this.freePointer(); // asked for before they let it go
       if (!was || now) return;
       // The browser took it: by Esc, whose key press then never comes, or because the window was left.
@@ -1886,27 +1944,19 @@ export class PreviewMode {
    * Without the lock the mouse still looks, to the screen's edge, as in Walk Navigation. The mouse is asked for without the system's acceleration, as the game reads it
    * (MouseRaw, on by default: OpenShoresMain@063e763 src/lib/client/core/auclientglobal.cpp:352; aurawmouse.cpp); where that can't be had, as it comes.
    */
-  private takePointer(raw = true): void {
+  private takePointer(): void {
     if (this.locked) return;
     const run = this.count;
-    try {
-      const p = this.canvas?.requestPointerLock(raw ? { unadjustedMovement: true } : undefined) as unknown;
-      if (!(p instanceof Promise)) return;
-      p.catch((e: unknown) => {
-        const unsupported = raw && e instanceof DOMException && e.name === 'NotSupportedError';
-        // Only while it is still wanted: the answer comes later.
-        if (run !== this.count || !this.on || this.state === 'paused' || this.free) return;
-        if (unsupported) this.takePointer(false);
-        else this.refused = true;
-      });
-    } catch {
-      // no lock: it goes on without
-    }
+    requestPointerLockWithFallback(
+      this.canvas,
+      this.pointerLock,
+      () => run === this.count && this.on && this.state !== 'paused' && !this.free,
+    );
   }
 
   private freePointer(): void {
     this.locked = false; // first, so that its change ends nothing
-    this.refused = false;
+    this.pointerLock.refused = false;
     if (this.canvas && document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
 

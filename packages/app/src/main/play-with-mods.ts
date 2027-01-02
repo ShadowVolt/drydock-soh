@@ -27,6 +27,7 @@ export interface LaunchWithModsOptions {
   readonly libraryHookDir?: string | null;
   readonly devFolders?: readonly string[];
   readonly allowWithoutMods?: boolean;
+  readonly useXwayland?: boolean;
   readonly supportedBuilds?: readonly string[];
   readonly platform?: NodeJS.Platform;
   readonly baseEnv?: NodeJS.ProcessEnv;
@@ -42,6 +43,47 @@ export interface LaunchWithModsResult {
   readonly reason?: string;
 }
 
+const APPIMAGE_ENV_KEYS = ['APPIMAGE', 'APPDIR', 'ARGV0', 'OWD'] as const;
+
+/**
+ * Strips leaked AppImage environment variables when launching OpenShores on Linux.
+ * Removes `APPIMAGE`, `APPDIR`, `ARGV0`, and `OWD`, and strips only `APPDIR`-prefixed
+ * segments from `LD_LIBRARY_PATH` and `PATH` while preserving real user/system entries.
+ * Pure helper: never mutates `baseEnv` and leaves non-Linux platforms untouched.
+ */
+export function sanitizeLinuxLaunchEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  if (platform !== 'linux') return env;
+
+  const rawAppDir = env['APPDIR'];
+  const appDirPrefix = typeof rawAppDir === 'string' ? rawAppDir.replace(/\/+$/, '') : '';
+  for (const key of APPIMAGE_ENV_KEYS) {
+    delete env[key];
+  }
+  if (appDirPrefix.length === 0) return env;
+
+  const isInsideAppDir = (segment: string): boolean => {
+    const normalized = segment.replace(/\/+$/, '');
+    return normalized === appDirPrefix || normalized.startsWith(`${appDirPrefix}/`);
+  };
+
+  for (const key of ['LD_LIBRARY_PATH', 'PATH'] as const) {
+    const current = env[key];
+    if (typeof current !== 'string') continue;
+    const kept = current.split(':').filter((seg) => seg !== '' && !isInsideAppDir(seg));
+    if (kept.length > 0) {
+      env[key] = kept.join(':');
+    } else {
+      delete env[key];
+    }
+  }
+
+  return env;
+}
+
 /**
  * Builds the environment variables for launching OpenShores with Drydock's managed mod store.
  * Pure helper: never mutates `baseEnv` and never writes to any OpenShores folder.
@@ -52,17 +94,19 @@ export function buildLaunchEnv(
     readonly managedDir: string;
     readonly libraryHookDir?: string | null;
     readonly devFolders?: readonly string[];
+    readonly useXwayland?: boolean;
     readonly platform?: NodeJS.Platform;
   },
 ): NodeJS.ProcessEnv {
   const platform = opts.platform ?? process.platform;
+  const sanitized = sanitizeLinuxLaunchEnv(baseEnv, platform);
   const sep = platform === 'win32' ? ';' : ':';
   const pluginRoot = join(opts.managedDir, 'plugins');
-  const existingPluginPath = baseEnv['QT_PLUGIN_PATH'] ?? '';
+  const existingPluginPath = sanitized['QT_PLUGIN_PATH'] ?? '';
   const pluginPathParts = existingPluginPath.split(sep).filter((p) => p !== '' && p !== pluginRoot);
   const nextPluginPath = [pluginRoot, ...pluginPathParts].join(sep);
 
-  const existingGeneric = baseEnv['QT_QPA_GENERIC_PLUGINS'] ?? '';
+  const existingGeneric = sanitized['QT_QPA_GENERIC_PLUGINS'] ?? '';
   const genericParts = existingGeneric
     .split(',')
     .map((p) => p.trim())
@@ -70,7 +114,7 @@ export function buildLaunchEnv(
   if (!genericParts.includes('drydockmods')) genericParts.push('drydockmods');
 
   const env: NodeJS.ProcessEnv = {
-    ...baseEnv,
+    ...sanitized,
     QT_PLUGIN_PATH: nextPluginPath,
     QT_QPA_GENERIC_PLUGINS: genericParts.join(','),
     DRYDOCK_MODS_DIR: opts.managedDir,
@@ -83,6 +127,10 @@ export function buildLaunchEnv(
   const devDirs = (opts.devFolders ?? []).map((p) => p.trim()).filter((p) => p !== '');
   if (devDirs.length > 0) {
     env['DRYDOCK_DEV_MODS_DIRS'] = devDirs.join(sep);
+  }
+
+  if (platform === 'linux' && opts.useXwayland === true) {
+    env['QT_QPA_PLATFORM'] = 'xcb';
   }
 
   return env;
@@ -109,11 +157,22 @@ export async function launchWithMods(opts: LaunchWithModsOptions = {}): Promise<
     return { launched: false, reason: 'The OpenShores client executable could not be found.' };
   }
 
-  const launchPlain = (): LaunchWithModsResult => {
+  let managedSettingsPromise: Promise<Awaited<ReturnType<typeof readManagedSettings>>> | null = null;
+  const getManagedSettings = () => {
+    managedSettingsPromise ??= readManagedSettings(managedDir);
+    return managedSettingsPromise;
+  };
+  const resolveUseXwayland = async (): Promise<boolean> =>
+    opts.useXwayland !== undefined ? opts.useXwayland === true : (await getManagedSettings()).useXwayland === true;
+
+  const launchPlain = async (): Promise<LaunchWithModsResult> => {
     const spawnFn: SpawnLike = opts.spawn ?? ((cmd, args, o) => nodeSpawn(cmd, [...args], o));
-    const cleanEnv: NodeJS.ProcessEnv = { ...baseEnv };
+    const cleanEnv = sanitizeLinuxLaunchEnv(baseEnv, platform);
     delete cleanEnv['QT_QPA_GENERIC_PLUGINS'];
     delete cleanEnv['DRYDOCK_MODS_DIR'];
+    if (platform === 'linux' && (await resolveUseXwayland())) {
+      cleanEnv['QT_QPA_PLATFORM'] = 'xcb';
+    }
     const child = spawnFn(binary, [], {
       cwd: dirname(binary),
       env: cleanEnv,
@@ -167,11 +226,13 @@ export async function launchWithMods(opts: LaunchWithModsOptions = {}): Promise<
     };
   }
 
-  const devFolders = opts.devFolders ?? (await readManagedSettings(managedDir)).devFolders;
+  const devFolders = opts.devFolders ?? (await getManagedSettings()).devFolders;
+  const useXwayland = platform === 'linux' ? await resolveUseXwayland() : false;
   const env = buildLaunchEnv(baseEnv, {
     managedDir,
     libraryHookDir: opts.libraryHookDir,
     ...(devFolders && devFolders.length > 0 ? { devFolders } : {}),
+    ...(useXwayland ? { useXwayland: true } : {}),
     platform,
   });
 

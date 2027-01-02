@@ -1,7 +1,7 @@
 {
   "id": "drydock-client",
   "name": "Drydock Client",
-  "description": "OpenShores client fixes and QoL: FloraGuard, Hull Volume Fix, offline/2048 px designer palette fixes, Trash All, library export, cloak panel fix, graphics fixes, and frame sampler.",
+  "description": "OpenShores client fixes and QoL (bundled and enabled by default in Drydock and the upcoming mod manager): native Linux Wayland mouse-look, FloraGuard, Hull Volume Fix, offline/2048 px designer palette fixes, Trash All, library export, cloak panel fix, graphics fixes, and frame sampler.",
   "version": "1.0.0",
   "api": [
     1,
@@ -210,11 +210,26 @@
       "default": "off",
       "id": "long-frame-sampler",
       "name": "Long Frame Perf Sampler"
+    },
+    {
+      "choices": [
+        {
+          "name": "On",
+          "value": "on"
+        },
+        {
+          "name": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "on",
+      "id": "wayland-mouse-look",
+      "name": "Wayland Mouse Look"
     }
   ],
   "mixins": [],
   "files": {
-    "drydockclient.dll": "2fb0a4011f15fd9b4d75a858cd9897e6ae7be115fa4af28295ce643310ba12c9",
-    "drydockclient.so": "0c430cec702bd7581dc15ab8257b898a9092a0492742b211f144c4e1059519ea"
+    "drydockclient.dll": "ee14a0d9b59a51894403495b20d576d9467a041060d72326aa7642795fa8a5e6",
+    "drydockclient.so": "e92ff10bd11f4d54541f2af1af2db9683f02e5bac1b1973f287007bc7c6423cf"
   }
 }

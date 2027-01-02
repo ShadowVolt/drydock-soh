@@ -4,14 +4,17 @@ This guide covers testing in Drydock Preview and OpenShores, producing determini
 
 ---
 
-## Testing in Drydock Preview
+## Portable WebAssembly Mods & Drydock Preview
 
-A mod's WebAssembly binary (`preview` in `mod.json`) runs inside Drydock's sandboxed Preview worker.
+Non-mixin code mods can ship a single portable `.wasm` binary that runs in both the OpenShores hook (Windows and Linux) and Drydock Preview.
 
-- **Allowed imports:** Functions from module `"osm"` only (including `osm_image_decode`). Zero WASI filesystem/network imports.
+- **Manifest fields:** Set `"wasm": "<id>.wasm"` (preferred when both `"wasm"` and `"preview"` are set) or `"preview": "<id>.wasm"` (existing manifests keep working unchanged). Both the hook and Drydock Preview load `wasm ?? preview`. For a WASM-only non-mixin mod, set `"native": null`, `"native_linux": null`, `"preview": null`, and `"wasm": "<id>.wasm"`.
+- **Allowed imports:** Functions from module `"osm"` only (all `103` API 1.3 calls, including `osm_image_decode`). Zero WASI filesystem or network imports.
+- **Disallowed sections:** WebAssembly start sections (section 8), shared linear memory, and `memory64` are rejected at load time.
 - **Required exports:** `memory`, `_initialize`, `osm_mod_scratch`, `osm_mod_start`, `osm_mod_stop`, `osm_display_open`, `osm_display_close`, `osm_display_draw`, `osm_event` (plus `osm_ship_draw` if `#define OSM_HAS_SHIP_DRAW`, `osm_world_tick` if `#define OSM_HAS_WORLD_TICK`, and `osm_building_draw` if `#define OSM_HAS_BUILDING_DRAW`).
-- **Scratch buffer:** `api/osm_preview.c` provides a `4,096`-byte 16-byte-aligned scratch buffer.
-- **Verify automatically:** Both `node tools/osm-sdk.mjs validate <mod-dir>` and `kit/check-build.mjs` enforce these import/export rules (plus `kernel32.dll`/`msvcrt.dll`-only DLL imports and `osm_mod_entry`/`osm_mod_native` exports for Windows).
+- **Scratch buffer:** `api/osm_preview.c` provides a `4,096`-byte 16-byte-aligned scratch buffer used by both the hook and Preview.
+- **Hook sandbox limits:** Every guest pointer and length is bounds-checked in 64-bit arithmetic, linear memory is capped at `256 MiB`, and a watchdog enforces per-call timeouts (`2 s` on `_initialize` + `osm_mod_start`, `1 s` on per-frame/event callbacks, `500 ms` on `osm_mod_stop`). Failures are **fail-closed**: a missing file, validation error, memory violation, trap, timeout, or `osm_mod_start() == 0` disables the mod and cleans up its resources without falling back to a native binary.
+- **Verify automatically:** Both `node tools/osm-sdk.mjs validate <mod-dir>` and `kit/check-build.mjs` enforce these import/export rules (plus `kernel32.dll`/`msvcrt.dll`-only DLL imports and `osm_mod_entry`/`osm_mod_native` exports for native Windows builds).
 
 In Drydock, register your mod folder under **Mods Manager › Advanced › Dev Mod Folders** and click **Validate & Reload All** to test unsigned builds live in Editor, Overlays, and Preview.
 
@@ -19,6 +22,8 @@ In Drydock, register your mod folder under **Mods Manager › Advanced › Dev M
 
 ## Testing in OpenShores
 
+- **Runtime selection:** Non-mixin mods with `"wasm"` or `"preview"` run `.wasm` by default in the hook. Mixin mods (`"uses": ["mixins"]`) stay native-only and first-class (`native` and/or `native_linux` required; never run in WebAssembly).
+- **Native A/B switch (`DRYDOCK_PREFER_NATIVE=1`):** When a non-mixin mod ships both `.wasm` and `.dll`/`.so`, set `DRYDOCK_PREFER_NATIVE=1` in the OpenShores environment to run its native binary instead for diagnostic comparison.
 - **Folder install:** Place the mod folder (named after its `id`) in the hook's `mods/` directory.
 - **Dev iteration:** Launch OpenShores from Drydock via **Play with Mods**, which passes your GUI Dev Mod Folders via `DRYDOCK_DEV_MODS_DIRS` (path-separator delimited). The hook loads dev-folder mods strictly as **unsigned / local-only**.
 - **Linux `.so` build & exports:** Must export `osm_mod_entry` (and `osm_mod_native` if `"mixins"` is in `uses`). Build with `-fPIC -fvisibility=hidden -Wl,--no-undefined` so missing symbols fail at build time.
@@ -41,7 +46,7 @@ node tools/osm-sdk.mjs pack ./myfx --out ./dist/myfx-1.0.0.zip
 
 `pack` performs:
 
-1. Full `validate` (checks `manifest.schema.json` incl. `default_enabled`, `runtime_hidden`, `objects[]`/`behaviors[]`, and `#osm1-x-<mod.id>-`; sub-schemas `voice.json`/`klaxon.json`/`models.json`/`displays.json`/`npc-pack.json`; `.osmm` v1/v2 and `.osma` binaries; SHA-256 hashes; caps; and WASM imports/exports).
+1. Full `validate` (checks `manifest.schema.json` incl. `wasm`, WASM-only non-mixin manifests, native-required mixin manifests, `default_enabled`, `runtime_hidden`, `objects[]`/`behaviors[]`, and `#osm1-x-<mod.id>-`; sub-schemas `voice.json`/`klaxon.json`/`models.json`/`displays.json`/`npc-pack.json`; `.osmm` v1/v2 and `.osma` binaries; SHA-256 hashes; caps; and WASM imports/exports).
 2. Writes a deterministic `.zip` archive containing the `<id>/` folder with `mod.json`, optional `mod.sig`, and every declared file (no subdirectories, symlinks, or stray files).
 3. Prints the archive's lowercase SHA-256 digest, byte size, and a ready-to-submit `index.json` catalog snippet.
 
@@ -87,13 +92,13 @@ Security rules enforced by `sign.mjs`:
 The hook trusts a list of ECDSA P-256 public keys (`kTrustedKeys` in `hook/src/mods/signature.cpp`):
 
 - **`drydock-official`** — primary Drydock mods signing key.
-- **`openshores-hooks`** — trusted collaborator signing key for compatible hook/mod packages ([crazykristi/openshores-hooks-linux](https://github.com/crazykristi/openshores-hooks-linux)).
+- **`crazykristi drydock mods`** — trusted collaborator signing key for compatible hook/mod packages ([crazykristi/openshores-hooks-linux](https://github.com/crazykristi/openshores-hooks-linux)).
 
 `checkModTrusted` checks `mod.sig` against each trusted key in order; the first matching key verifies every SHA-256 entry in `files` and records the matched signer label.
 
 | State | Meaning | Allowed Contexts |
 |---|---|---|
-| **Signed** | Valid `mod.sig` matching a trusted P-256 key (`drydock-official` or `openshores-hooks`) and every file matches `files` SHA-256 | Preview, multiplayer, `.SoH` `DRMODPK\x1a` bundling |
+| **Signed** | Valid `mod.sig` matching a trusted P-256 key (`drydock-official` or `crazykristi drydock mods`) and every file matches `files` SHA-256 | Preview, multiplayer, `.SoH` `DRMODPK\x1a` bundling |
 | **Not signed** | No `mod.sig` present | Preview and RFC1918 allowlisted local servers only |
 | **Broken** | Invalid signature, missing file, hash mismatch, or schema error | **Never loads** |
 

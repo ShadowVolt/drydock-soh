@@ -20,13 +20,63 @@ export interface ShowableWindow {
 }
 
 /**
- * Shows `win` (made with show: false) maximized once its page is ready to draw. Electron's maximize shows a hidden
- * window already maximized; show then gives it focus.
+ * Enables Electron's native Wayland Ozone backend and window decorations on Linux, unless the user explicitly chose an
+ * Ozone platform via CLI (`--ozone-platform`, `--ozone-platform-hint`) or `ELECTRON_OZONE_PLATFORM_HINT`. Merges
+ * `WaylandWindowDecorations` into any existing `--enable-features` flag without clobbering or duplicating entries.
  */
-export function showMaximized(win: ShowableWindow): void {
+export function applyLinuxWaylandSwitches(
+  platform: NodeJS.Platform,
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  appendSwitch: (name: string, value?: string) => void,
+): void {
+  if (platform !== 'linux') return;
+
+  let hasExplicitOzone = Boolean(env['ELECTRON_OZONE_PLATFORM_HINT']?.trim());
+  const features: string[] = [];
+  const pushFeatures = (raw: string): void => {
+    for (const part of raw.split(',')) {
+      const name = part.trim();
+      if (name && !features.includes(name)) features.push(name);
+    }
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--') break;
+    if (
+      arg === '--ozone-platform' ||
+      arg.startsWith('--ozone-platform=') ||
+      arg === '--ozone-platform-hint' ||
+      arg.startsWith('--ozone-platform-hint=')
+    ) {
+      hasExplicitOzone = true;
+    } else if (arg.startsWith('--enable-features=')) {
+      pushFeatures(arg.slice('--enable-features='.length));
+    } else if (arg === '--enable-features' && i + 1 < argv.length) {
+      pushFeatures(argv[++i]!);
+    }
+  }
+
+  if (!hasExplicitOzone) appendSwitch('ozone-platform-hint', 'auto');
+  pushFeatures('WaylandWindowDecorations');
+  appendSwitch('enable-features', features.join(','));
+}
+
+/**
+ * Shows `win` (made with show: false) maximized once its page is ready to draw. On Linux, Wayland's xdg_toplevel
+ * expects the surface to be mapped before maximize configure events take effect, so show runs before maximize. On
+ * Windows and macOS, maximize runs before show so the window never flashes at its restore size first.
+ */
+export function showMaximized(win: ShowableWindow, platform: NodeJS.Platform = process.platform): void {
   win.once('ready-to-show', () => {
-    win.maximize();
-    win.show();
+    if (platform === 'linux') {
+      win.show();
+      win.maximize();
+    } else {
+      win.maximize();
+      win.show();
+    }
   });
 }
 

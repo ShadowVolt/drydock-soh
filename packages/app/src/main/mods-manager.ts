@@ -21,6 +21,7 @@ export interface ManagedModSettings {
   readonly clientBinaryPath?: string;
   readonly displayOwners?: Readonly<Record<string, string>>;
   readonly hideUnnamedSystems?: boolean;
+  readonly useXwayland?: boolean;
 }
 
 /** Returns standard OpenShores executable candidate paths for the given platform (read-only lookup). */
@@ -46,8 +47,11 @@ export function defaultClientBinaryCandidates(
   }
   const xdgDataHome = env['XDG_DATA_HOME'] || join(home, '.local', 'share');
   return [
+    join(home, 'OpenShores', 'bin', 'OpenShores'),
     join(home, 'OpenShores', 'OpenShores'),
+    join(xdgDataHome, 'OpenShores', 'bin', 'OpenShores'),
     join(xdgDataHome, 'OpenShores', 'OpenShores'),
+    '/opt/OpenShores/bin/OpenShores',
     '/opt/OpenShores/OpenShores',
     '/usr/local/bin/OpenShores',
     '/usr/bin/OpenShores',
@@ -567,6 +571,7 @@ const KNOWN_SETTINGS_KEYS = new Set([
   'clientBinaryPath',
   'display_owners',
   'hide_unnamed_systems',
+  'useXwayland',
   // Legacy camelCase aliases: stripped on write so unknown-key preservation never duplicates them.
   'displayOwners',
   'hideUnnamedSystems',
@@ -668,6 +673,7 @@ export async function readManagedSettings(dir = managedModsDir()): Promise<Manag
       ? parsed['hideUnnamedSystems']
       : undefined;
   const hideUnnamedSystems = rawHideUnnamed === true ? true : undefined;
+  const useXwayland = parsed['useXwayland'] === true ? true : undefined;
 
   return {
     off: [...offSet],
@@ -678,6 +684,7 @@ export async function readManagedSettings(dir = managedModsDir()): Promise<Manag
     ...(clientBinaryPath !== undefined ? { clientBinaryPath } : {}),
     ...(Object.keys(displayOwners).length > 0 ? { displayOwners } : {}),
     ...(hideUnnamedSystems !== undefined ? { hideUnnamedSystems } : {}),
+    ...(useXwayland !== undefined ? { useXwayland } : {}),
   };
 }
 
@@ -762,6 +769,7 @@ export async function writeManagedSettings(settings: ManagedModSettings, dir = m
   }
 
   const hideUnnamedSystems = settings.hideUnnamedSystems === true ? true : undefined;
+  const useXwayland = settings.useXwayland === true ? true : undefined;
 
   // Preserve unknown top-level keys written by the in-game settings tab or newer hosts.
   const preserved: Record<string, unknown> = {};
@@ -792,6 +800,7 @@ export async function writeManagedSettings(settings: ManagedModSettings, dir = m
     ...(clientBinaryPath !== undefined ? { clientBinaryPath } : {}),
     ...(Object.keys(displayOwners).length > 0 ? { display_owners: displayOwners } : {}),
     ...(hideUnnamedSystems !== undefined ? { hide_unnamed_systems: hideUnnamedSystems } : {}),
+    ...(useXwayland !== undefined ? { useXwayland } : {}),
   };
   const payload = Buffer.from(`${JSON.stringify(body, null, 2)}\n`, 'utf8');
   await writeFileAtomic(modsSettingsPath(dir), payload);

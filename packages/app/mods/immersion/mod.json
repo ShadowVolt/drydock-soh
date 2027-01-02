@@ -132,9 +132,9 @@
   "mixins": [],
   "files": {
     "explosion.ogg": "d976a14e175c61d0678bd894df50f96815da958e79af73ebd8d17620a68a1f87",
-    "immersion.dll": "b348be3bf21ab4ccbaef455eecd537c612db0146090ea90bd48866f8886d164f",
-    "immersion.so": "fa69beea46817cf5d5d1702f88f4619490aaf18201a6c8d5bdf76bbd5fcfd833",
-    "immersion.wasm": "ee3d2cb9858159fdf9959c2bc31a9cf160f05f3db81926857ba2752622b55020",
+    "immersion.dll": "f7f98f5e73d26a8dbeb4ab97992a7eee9a229f9830bd2e24e951b5068adb63af",
+    "immersion.so": "dc706c15ed19d791a3939159857f342f6107cad5f2abbce1fdf56f5bd135bd19",
+    "immersion.wasm": "61519c35de41df0759e6c79187e718a57b5dd2ef5a04542905733d6bab15a6a3",
     "plasma_crackle.ogg": "a35535c2a04806a261e0df1c3891c0eb19f4ca756093f454d2afde04b63bdc8a"
   }
 }

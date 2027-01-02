@@ -327,7 +327,7 @@ export const LAYOUT = {
     flags: [196, 'u32', 1],
   },
   OsmBuildingInfo: {
-    bytes: 196,
+    bytes: 340,
     handle: [0, 'u32', 1],
     industry_type: [4, 'u32', 1],
     capitol_id: [8, 'u32', 1],
@@ -346,7 +346,7 @@ export const LAYOUT = {
     hull_min: [120, 'f32', 3],
     hull_max: [132, 'f32', 3],
     entrance_count: [144, 'u32', 1],
-    entrances: [148, 'f32', 12],
+    entrances: [148, 'f32', 48],
   },
   OsmRoadSegment: {
     bytes: 44,

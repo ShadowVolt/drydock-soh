@@ -344,14 +344,14 @@ fn prop_blocks_column(
     if props.is_empty() {
         return false;
     }
-    // Check 5 vertical body-height probes [0.9..5.0 ft] (center + 0.65 ft shoulder ring)
-    // so rugs (< 0.9 ft) and ceiling fixtures (> 5.0 ft) never block, while tables/consoles/chairs/pillars do.
+    // Check 5 vertical body-height probes [0.9..6.0 ft] (center + 0.65 ft shoulder ring)
+    // so rugs (< 0.9 ft) and ceiling fixtures (> 6.0 ft) never block, while tables/consoles/chairs/pillars do.
     let offsets: [(f64, f64); 5] = [(0.0, 0.0), (0.65, 0.0), (-0.65, 0.0), (0.0, 0.65), (0.0, -0.65)];
     let chest = add_scaled(foot, up, 2.5);
     let mut cmin = [f64::INFINITY; 3];
     let mut cmax = [f64::NEG_INFINITY; 3];
     let lo = add_scaled(foot, up, 0.9);
-    let hi = add_scaled(foot, up, 5.0);
+    let hi = add_scaled(foot, up, 6.0);
     for k in 0..3 {
         cmin[k] = lo[k].min(hi[k]) - 0.75;
         cmax[k] = lo[k].max(hi[k]) + 0.75;
@@ -368,16 +368,16 @@ fn prop_blocks_column(
                 foot[2] + right[2] * du + forward[2] * dv,
             ];
             let p0 = add_scaled(&base, up, 0.9);
-            let p1 = add_scaled(&base, up, 5.0);
+            let p1 = add_scaled(&base, up, 6.0);
             for [a, b, c] in &prop.tris {
                 if seg_hits_tri(&p0, &p1, a, b, c) {
                     return true;
                 }
             }
         }
-        // For compact interior solids (tall crates/pillars whose top/bottom lie outside [0.9..5.0]),
+        // For interior solids (consoles, tables, crates, pillars whose top/bottom lie outside [0.9..6.0]),
         // test odd-even horizontal ray containment at chest height.
-        if prop.max_span <= 30.0
+        if prop.max_span <= 60.0
             && prop.footprint_area < room_area * 0.45
             && chest[0] >= prop.min[0] && chest[0] <= prop.max[0]
             && chest[1] >= prop.min[1] && chest[1] <= prop.max[1]

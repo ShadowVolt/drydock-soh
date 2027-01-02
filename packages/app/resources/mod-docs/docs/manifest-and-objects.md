@@ -20,6 +20,7 @@ Every mod or asset pack is a folder named after its `id`, containing `mod.json` 
   "uses": ["ship", "contacts", "holograms"],
   "native": "radar.dll",
   "native_linux": "radar.so",
+  "wasm": "radar.wasm",
   "preview": "radar.wasm",
   "options": [
     {
@@ -60,19 +61,33 @@ Every mod or asset pack is a folder named after its `id`, containing `mod.json` 
 | `name`, `description` | Human-readable strings: `1`–`60` and `1`–`400` characters. |
 | `version` | Semver `major.minor.patch`. |
 | `api` | `[major, minor]` matching the `osm.h` version built against (currently `[1, 3]`). Older hosts skip the mod. |
-| `kind` | Optional: `"mod"` (default) or `"assets"` (data-only pack: `native: null`, `native_linux: null`/omitted, `preview: null`, `uses: []`; `objects`/`behaviors` must be absent or empty). |
+| `kind` | Optional: `"mod"` (default) or `"assets"` (data-only pack: `native: null`, `native_linux: null`/omitted, `wasm: null`/omitted, `preview: null`, `uses: []`; `objects`/`behaviors` must be absent or empty). |
 | `default_enabled` | Optional (API 1.3): boolean, defaults to `true`. When `false`, the mod or pack is **opt-in** and loads only when its `id` is listed in `mods.json`'s `on[]` and not in `off[]`. |
 | `pack_type` | Optional for `"kind": "assets"`: `"voice"`, `"klaxon"`, `"models"`, `"displays"`, or `"npc"` (API 1.3). Hyphens are forbidden only for `"models"` and `"displays"`; `"npc"` allows hyphens. |
 | `displays[]` | Max `32`. Code-mod display kinds: `{ "kind": "^[a-z]{1,31}$", "hologram": boolean }`. |
 | `objects[]` | Optional for `"kind": "mod"`, max `64`. Freshly placeable objects for Furnish › `Mods`, Model `Add → Mod Object…`, and viewport overlays. |
 | `behaviors[]` | Optional for `"kind": "mod"`, max `64`. Attachable behaviors for existing `Mesh`/`Hull` parts in the Inspector's **Mod Behaviors** section. |
 | `uses[]` | Unique capability words (table below). Calls outside `uses` are no-ops. |
-| `native` | Windows DLL filename, or `null` for asset packs / Linux-only mods. |
+| `native` | Windows DLL filename, or `null` for asset packs, Linux-only mods, or portable WASM-only mods. Required (alone or alongside `native_linux`) when `"mixins"` is in `uses`. |
 | `native_linux` | Optional Linux x86_64 `.so` filename, or `null` (covered by `files` and `mod.sig`). |
-| `preview` | WebAssembly `.wasm` filename for Drydock Preview, or `null`. |
+| `wasm` | Optional portable WebAssembly `.wasm` filename, or `null`. Runs in both the OpenShores hook and Drydock Preview for non-mixin mods; preferred over `preview` when both are set. |
+| `preview` | WebAssembly `.wasm` filename, or `null` (required key in `mod.json`). Existing manifests using `preview` alone continue to work; both the hook and Drydock Preview load `wasm` if set, otherwise `preview`. |
 | `options[]` | Max `32` player-selectable options: `"choice"` (default when `type` omitted; `id`, `name`, `default`, `choices[]` of `2`–`32` `{ value, name }`), `"folder"` (read-only sandboxed folder; `osm_option` returns `"1"`/`""` and never exposes the OS path), or `"pack-ref"` (`pack_type`: `"voice"`/`"klaxon"`/`"models"`/`"displays"`/`"npc"`, optional `default`). |
 | `mixins[]` | Max `256` engine hooks (see [Mixins](mixins.md)). Requires `"mixins"` in `uses`. |
 | `files` | Max `512` entries mapping every other file in the folder (except `mod.json` and `mod.sig`) to its lowercase 64-hex SHA-256. No subdirectories or symlinks. |
+
+### Portable WebAssembly vs. Native Binaries
+
+- **WASM-only non-mixin mods:** A code mod without `"mixins"` in `uses` can ship a single `.wasm` file for Windows, Linux, and Drydock Preview:
+  ```json
+  "native": null,
+  "native_linux": null,
+  "preview": null,
+  "wasm": "myfx.wasm"
+  ```
+  (Setting `"preview": "myfx.wasm"` with `"wasm"` omitted is also valid.) Both `osm-sdk.mjs`, `kit/build.sh`, the OpenShores hook, and Drydock Mod Manager/Preview accept WASM-only manifests.
+- **Native mixins stay first-class:** Any mod with `"mixins"` in `uses` must declare `native`, `native_linux`, or both. Mixin mods always load their native `.dll`/`.so` and never run in WebAssembly.
+- **Runtime selection in the hook:** Non-mixin mods with `"wasm"` or `"preview"` run `.wasm` by default inside the fail-closed sandbox (`256 MiB` memory cap, `2 s` start timeout, `1 s` callback timeout) and never fall back to native on validation, trap, or startup failure. Set `DRYDOCK_PREFER_NATIVE=1` when launching OpenShores to run the native `.dll`/`.so` instead when a mod ships both.
 
 ---
 
@@ -289,6 +304,19 @@ Both the OpenShores hook and Drydock Preview prefer `#osm1-x-sys-<key>` parts ov
 | `#osm1-x-sys-fuel` | Fuel (`OSM_SYSTEM_FUEL`) |
 | `#osm1-x-sys-hold` | Cargo Hold (`OSM_SYSTEM_HOLD`) |
 | `#osm1-x-sys-ftl` | FTL Drive (`OSM_SYSTEM_FTL`) |
+
+---
+
+## Ship NPC Crew Tag (`#osm1-x-immersive-npcs-crew-n{count}`)
+
+A ship design can set a default ambient crew count for `immersive-npcs` (`0` to `120`, where `0` disables ambient ship crew) using the custom marker tag:
+
+```text
+#osm1-x-immersive-npcs-crew-n{count}
+```
+
+- In Drydock, set **Ship Properties › NPC Crew** (`Auto` removes the tag, or enter `0`–`120`), or place the **NPC Crew Count** marker object (`runtime_hidden: true`).
+- At runtime, `immersive-npcs` resolves ship crew size in order: player's saved per-ship override → `#osm1-x-immersive-npcs-crew-n{count}` design tag → **Ship Crew** mod option → automatic count.
 
 ---
 

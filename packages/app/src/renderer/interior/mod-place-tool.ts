@@ -15,7 +15,7 @@ import { TEXT } from '../../shared/text';
 import type { ModPlacement } from '../../shared/mods/protocol';
 import { ModFeatureRegistry, type RegisteredModObject, type RegisteredModelRig } from '../mods/feature-registry';
 import { buildModFallbackFaces } from '../mods/mod-geometry';
-import { tryParseOsmm } from '../mods/osmm-mesh';
+import { parseOsmmAny } from '../mods/osmm-mesh';
 import { parseGroupTags, upsertBehaviorTag, type ModParamValue } from '../mods/tag-codec';
 import { VIEW_COLOURS } from '../theme';
 import { el } from '../systems/dom';
@@ -359,7 +359,12 @@ function buildRigGhostGroup(rig: RegisteredModelRig, fallbackColor: number): THR
       const off = node.offset ?? [0, 0, 0];
       g.position.set(off[0], off[1], off[2]);
       if (node.mesh && meshes[node.mesh]) {
-        const parsed = tryParseOsmm(meshes[node.mesh]!);
+        let parsed: ReturnType<typeof parseOsmmAny> | null = null;
+        try {
+          parsed = parseOsmmAny(meshes[node.mesh]!);
+        } catch {
+          parsed = null;
+        }
         if (parsed) {
           const geo = new THREE.BufferGeometry();
           geo.setAttribute('position', new THREE.BufferAttribute(parsed.positions.slice(), 3));

@@ -129,6 +129,7 @@ export const MODS_CHANNELS = Object.freeze({
   readStagedMusic: 'mods:read-staged-music',
   setDisplayOwner: 'mods:set-display-owner',
   setHideUnnamedSystems: 'mods:set-hide-unnamed-systems',
+  setUseXwayland: 'mods:set-use-xwayland',
 } as const);
 
 /** IPC channels shared between main, preload, and renderer for persistent per-mod storage. */
@@ -386,9 +387,19 @@ export interface ModelNodeDef {
   readonly light?: ModelNodeLightDef;
 }
 
+export interface ModelRigClipObj {
+  readonly name: string;
+  readonly trigger?: ModTriggerValue;
+  readonly speed?: number;
+  readonly loop?: boolean;
+}
+
+export type ModelRigClipDef = string | ModelRigClipObj;
+
 export interface ModelRigDef {
   readonly id: string;
   readonly name?: string;
+  readonly clips?: readonly ModelRigClipDef[];
   readonly nodes: readonly ModelNodeDef[];
 }
 
@@ -442,6 +453,7 @@ export interface ModFeatureModelPackEntry {
   readonly rigSummaries: readonly ModelRigSummary[];
   readonly meshes?: Readonly<Record<string, Uint8Array>>;
   readonly textures?: Readonly<Record<string, Uint8Array>>;
+  readonly clips?: Readonly<Record<string, Uint8Array>>;
 }
 
 export interface ModFeatureAudioPackEntry {
@@ -493,6 +505,8 @@ export interface ModManifest {
   /** Optional API 1.1: Linux x86_64 .so filename, or null. */
   readonly native_linux?: string | null;
   readonly preview: string | null;
+  /** Optional portable WebAssembly binary filename, or null. Takes precedence over `preview` when set. */
+  readonly wasm?: string | null;
   readonly options: readonly ModOption[];
   /** Optional API 1.1 / Wave 2: declarative placeable objects on kind="mod". */
   readonly objects?: readonly ModObjectDef[];
@@ -565,7 +579,7 @@ export interface ModPack {
   readonly signed: boolean;
   /** Optional API 1.2: label of the trusted P-256 key that verified mod.sig. */
   readonly signer?: string;
-  /** Of the WebAssembly file `manifest.preview`; empty for asset packs. */
+  /** Of the WebAssembly file `manifest.wasm ?? manifest.preview`; empty for asset packs. */
   readonly bytes: Uint8Array;
   /** Optional API 1.1: read-only .wav/.ogg/.json assets from the mod's own folder (never listed by osm_pack_list). */
   readonly ownFiles?: Readonly<Record<string, Uint8Array>>;

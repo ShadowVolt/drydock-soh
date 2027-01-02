@@ -8,15 +8,19 @@ This guide takes you from zero to a working mod or asset pack in about ten minut
 
 No compiler is required for **Voice**, **Klaxon**, **3D Model Rig**, or **Display** packs.
 
-1. **Scaffold a Pack Template**
-   Use `tools/osm-sdk.mjs` to generate one of the four pack starter templates:
+1. **Scaffold a Pack Template (or Pack a `.glb` Directly)**
+   For a static or animated 3D model exported from Blender (`.glb`), `model-pack` builds a validated model pack in one command:
+   ```bash
+   node tools/osm-sdk.mjs model-pack ./crane.glb --out ./crane --id crane --name "Crane" --once swing@gear
+   ```
+   Or scaffold any of the four starter templates with `init`:
    ```bash
    node tools/osm-sdk.mjs init voice-pack ./my-voice --id myvoice --name "My Voice"
    # Or: klaxon-pack, model-pack, display-pack
    ```
    - **Voice Pack** — 19 ship-computer spoken events (`.ogg` or `.wav`).
    - **Klaxon Pack** — 7 bridge alarm and SFX events (`.ogg` or `.wav`).
-   - **3D Model Rig Pack** — multi-piece `.osmm` v1/v2 rigs with `.png` textures, `.osma` animations, pivots, motions, and lights.
+   - **3D Model Rig Pack** — static `.osmm` v1 models with node pivots/motions/lights, or skeletal `.osmm` v2 rigs with `.osma` clips and triggers (see `examples/samplerig/`). From Blender to Preview: [`.osmm` Models & `.osma` Animations](osmm-and-osma.md).
    - **Display Pack** — declarative 2D screens and 3D holograms built from 7 widgets, telemetry placeholders, and multi-look palettes.
    - **NPC Expansion Pack (`pack_type: "npc"`)** — flat-folder `npc-pack.json` packs overriding or extending species, outfits, dialogue, rigs, props, `.osma` clips, and ambient audio (see [Asset Packs](asset-packs.md)).
 
@@ -37,6 +41,7 @@ No compiler is required for **Voice**, **Klaxon**, **3D Model Rig**, or **Displa
      - Turn an existing hull face into a mod display or light via **Surface › Make Mod Display** or **Make Mod Light**.
      - Inspect or stack behaviors on any selected part in the Inspector's **Mod Behaviors** section.
      - Pin custom coordinates for the 9 canonical ship systems in **Systems › Volumes & Modules**.
+     - Set a ship design's default ambient crew count (`0`–`120` or `Auto`) in **Ship Properties › NPC Crew**, which manages the `#osm1-x-immersive-npcs-crew-n{count}` design tag for `immersive-npcs`.
    - Click **Preview** to see live telemetry, animated rigs, and display packs running in the ship.
 
 5. **Package or Bundle**
@@ -52,11 +57,11 @@ No compiler is required for **Voice**, **Klaxon**, **3D Model Rig**, or **Displa
 | Tool | Purpose | Required For |
 |---|---|---|
 | Node.js 18+ | Runs `tools/osm-sdk.mjs`, `tools/sign.mjs`, and `kit/check-build.mjs` | All builds & validation |
-| MinGW-w64 GCC 11+ (`MINGW_BIN`) | Compiles Windows `<id>.dll` | Windows hook target |
-| GCC 11+ x86_64 (`LINUX_CXX`/`LINUX_CC`) | Compiles Linux `<id>.so` | Linux hook target |
-| wasi-sdk 25+ (`WASI_SDK`) | Compiles Preview `<id>.wasm` | Drydock Preview target |
+| wasi-sdk 25+ (`WASI_SDK`) | Compiles portable `<id>.wasm` | Single-file non-mixin mods (OpenShores Windows/Linux + Drydock Preview) |
+| MinGW-w64 GCC 11+ (`MINGW_BIN`) | Compiles Windows `<id>.dll` | Windows mixins and optional native builds |
+| GCC 11+ x86_64 (`LINUX_CXX`/`LINUX_CC`) | Compiles Linux `<id>.so` | Linux mixins and optional native builds |
 
-Missing compilers are simply skipped during `osm-sdk build`; you can cross-compile all three targets automatically in CI using the included GitHub Actions workflow (`templates/.github/workflows/build-mod.yml`).
+For non-mixin mods, `wasi-sdk` alone is enough to build one portable `.wasm` binary (`"native": null, "native_linux": null, "preview": null, "wasm": "<id>.wasm"`) that runs in both OpenShores (Windows and Linux) and Drydock Preview. Native `.dll`/`.so` compilers are only required for mixin mods (`"uses": ["mixins"]`) or native-only builds. Missing compilers are skipped during `osm-sdk build`; you can cross-compile all targets in CI using the included GitHub Actions workflow (`templates/.github/workflows/build-mod.yml`).
 
 ### Scaffold, Build, Validate, and Pack
 
@@ -108,8 +113,11 @@ To build the built-in mods in `kit/` (such as `displays`, `part-fx`, `immersion`
 # Build everything for auto-detected toolchains
 kit/build.sh
 
-# Build a single mod for Windows DLL + Preview WASM only
+# Build a single mod for Windows DLL + portable WASM only
 TARGETS=dll,wasm kit/build.sh kit/part-fx
+
+# Build a single portable WASM-only target
+TARGETS=wasm kit/build.sh kit/part-fx
 ```
 
 Built outputs land in `build/mods/<id>/` and are checked with `kit/check-build.mjs` to guarantee that non-mixin mods only import `kernel32.dll`/`msvcrt.dll` on Windows and only import functions from module `"osm"` in WebAssembly.
@@ -131,9 +139,16 @@ Instead of reinstalling a `.zip` after every edit, register your working folder 
 
 ## Testing in Preview and Play with Mods
 
-- **Drydock Preview**: Runs your `.wasm` (or data-only pack) against sample or live ship telemetry, including **unsigned** mods and Dev Mod Folders. Preview uses the same `osm.h` ABI and limits as the client hook.
-- **Play with Mods**: Launches the OpenShores client with your active mods and passes configured Dev Mod Folders via the `DRYDOCK_DEV_MODS_DIRS` environment variable (path-separator delimited).
+- **Drydock Preview**: Runs your `.wasm` (`wasm` if set, otherwise `preview`) or data-only pack against sample or live ship telemetry, including **unsigned** mods and Dev Mod Folders. Preview uses the same `osm.h` ABI and limits as the client hook.
+- **Play with Mods**: Launches the OpenShores client with your active mods and passes configured Dev Mod Folders via the `DRYDOCK_DEV_MODS_DIRS` environment variable (path-separator delimited). Non-mixin mods run their `.wasm` binary by default in the hook's fail-closed sandbox (`256 MiB` linear memory cap, `2 s` start timeout, `1 s` callback timeout); mixin mods always load native `.dll`/`.so`. Set `DRYDOCK_PREFER_NATIVE=1` when launching OpenShores to run a mod's native binary instead when it ships both `.wasm` and `.dll`/`.so`.
 - **Safety boundary**: Unsigned mods and Dev Mod Folders are strictly **local-only**—they run in Drydock Preview and on private IPv4 addresses explicitly allowlisted in `mods.json` `servers` (RFC1918). They are never allowed on public multiplayer servers.
+
+---
+
+## Linux Wayland
+
+- **Native Wayland mouse-look**: The built-in `drydock-client` mod enables native Wayland pointer lock and relative mouse motion on compositors that support `zwp_pointer_constraints_v1` and `zwp_relative_pointer_manager_v1` (enabled by default via its `wayland-mouse-look` option).
+- **XWayland fallback**: On compositors without `zwp_pointer_constraints_v1`, enable **Use XWayland (X11)** in **Mods Manager › Advanced › Linux Display** (or launch OpenShores with `QT_QPA_PLATFORM=xcb`).
 
 ---
 

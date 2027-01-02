@@ -535,6 +535,8 @@ export class ModEffectsManager {
           let texture: THREE.DataTexture | null = null;
           if (cmd.textureRgba && cmd.textureW > 0 && cmd.textureH > 0) {
             texture = new THREE.DataTexture(cmd.textureRgba.slice(), cmd.textureW, cmd.textureH, THREE.RGBAFormat);
+            // The top row comes first, and v = 0 is the picture's bottom, as the game has it.
+            texture.flipY = true;
             texture.colorSpace = THREE.SRGBColorSpace;
             texture.needsUpdate = true;
           }

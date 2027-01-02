@@ -18,6 +18,7 @@ import { el, setText } from './dom';
 import { CrewView } from './crew-view';
 import { ModuleRow } from './module-row';
 import { qualityField, type QualityField } from './quality-field';
+import { readShipCrewOverride, setShipCrewOverrideEdits } from './ship-crew-override';
 import { ShipPanel } from './ship-panel';
 import { SYSTEM_MARKER_LABELS, SystemMarkerTool, formatMarkerCoords } from './system-marker-tool';
 import { TurretView } from './turret-view';
@@ -103,6 +104,19 @@ class SystemsPanel {
       },
       preview: (patch) => this.sliders.preview(patch && [api.setDesignProperties(patch)]),
       minQuality: [this.minQuality.element, el('p', 'quality-help', t.minQualityHelp)],
+      setNpcCrew: async (count) => {
+        let edits: api.Edit[];
+        try {
+          edits = setShipCrewOverrideEdits(this.host.design, count);
+        } catch (err) {
+          this.ctx.status(err instanceof Error ? err.message : String(err), 'problem');
+          return;
+        }
+        if (edits.length === 0) return;
+        const label = TEXT.shipPage.label.npcCrew(count === null ? TEXT.shipPage.npcCrewAuto : String(count));
+        await this.sliders.run(label, () => edits);
+        this.shipPanel.drawNpcCrew(readShipCrewOverride(this.host.design));
+      },
     });
     this.shipFailed.hidden = true;
 
@@ -168,6 +182,7 @@ class SystemsPanel {
     this.offHost = this.host.onChange(() => {
       this.turretView.changed();
       this.markerTool.refresh();
+      this.shipPanel.drawNpcCrew(readShipCrewOverride(this.host.design));
     });
     this.offs.push(
       ctx.row.put({ start: ctx.jobs.systems.element }),
@@ -186,6 +201,7 @@ class SystemsPanel {
         this.offHost = this.host.onChange(() => {
           this.turretView.changed();
           this.markerTool.refresh();
+          this.shipPanel.drawNpcCrew(readShipCrewOverride(this.host.design));
         });
         this.markerTool.cancel();
         this.markerTool.refresh();
@@ -397,7 +413,7 @@ class SystemsPanel {
     if (this.disposed) return;
     this.shipFailed.hidden = true;
     this.minQuality.show(v.minQuality);
-    this.shipPanel.draw(v.ship);
+    this.shipPanel.draw(v.ship, readShipCrewOverride(this.host.design));
     setText(this.reportHead, TEXT.systems.report(String(this.sliders.quality())));
     this.reportHull.replaceChildren(...hullDetails(v).map((l) => el('p', 'detail', l)));
     // Drawn only while it is open: a drag has one answer after another.

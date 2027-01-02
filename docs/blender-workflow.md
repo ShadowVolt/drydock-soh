@@ -4,7 +4,7 @@ Drydock's built-in hull tools — section lofts, cuts, slices, bevels, fillets, 
 
 This guide walks a hull from an empty Blender scene into OpenShores / Shores of Hazeron: scene setup, modeling rules matching game limits, export, import, scoring silhouettes against reference drawings, and testing in-game. It uses plain Blender (verified on Blender 5.3) and this repository set up via [Build and change Drydock](development.md#build-and-start-the-app).
 
-Blender builds only the exterior form. Drydock adds game-specific elements: Hull and Mesh parts, rooms, voids, doors, landing gear, systems, and validation checks.
+Blender builds only the exterior form. Drydock adds game-specific elements: Hull and Mesh parts, rooms, voids, doors, landing gear, systems, and validation checks. For rigged `.osmm` v2 models and `.osma` animation clips used in mod packs, see [Mods and Play with Mods](guide/mods.md#animated-model-rigs-osmm-v2-and-osma) and **Help › Mod Authoring Guide**.
 
 Run every `soh` command below from `packages/tools`. Examples store working files in `packages/tools/out/ship/` (gitignored), though any folder works. Commands in sections 3 and 4 show optional import flags on your own export — for the included example ship, run them after section 6.
 

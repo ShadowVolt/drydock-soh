@@ -7,6 +7,7 @@ Most mods should stay on `api/osm.h`, which survives game updates without recomp
 ## Key Properties
 
 - **Explicit opt-in:** Requires `"mixins"` in `uses` and declares every hooked function in `mod.json`'s `mixins[]`.
+- **Native-only & first-class:** Mixin mods always run natively (`native` and/or `native_linux` required in `mod.json`) and never run inside the hook's WebAssembly sandbox.
 - **Verified builds only:** A mixin is bound to specific function byte fingerprints. On any unverified client build, the hook refuses that mixin and logs why; the rest of the mod keeps running.
 - **Preview safe:** In Drydock Preview WebAssembly builds, `osm_mixin`, `osm_patch`, and `osm_ship_of` compile to stubs returning `0`. The rest of your mod runs normally.
 - **Native export:** Including `api/osm_native.h` alongside `#define OSM_MAIN` automatically exports `osm_mod_native(const OsmNative* native)`, which the hook calls after `osm_mod_entry` and before `osm_mod_start`.

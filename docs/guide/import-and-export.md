@@ -2,6 +2,8 @@
 
 **File › Import…** accepts OBJ, glTF, GLB, and STL files up to 64 MiB. **File › Export…** writes OBJ and GLB.
 
+This workflow imports ship hull and detail geometry. To convert Blender `.glb` rigs and animations into `.osmm` v2 and `.osma` files for mod packs, see [Mods and Play with Mods](mods.md#animated-model-rigs-osmm-v2-and-osma) and **Help › Mod Authoring Guide**.
+
 Prefer OBJ whenever possible. It preserves whole multi-sided faces, while the other formats split everything into triangles that are slower to select and edit.
 
 ## Import

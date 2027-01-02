@@ -40,6 +40,8 @@ export interface ModManagerStatus {
   readonly servers: readonly string[];
   readonly displayOwners?: Readonly<Record<string, string>>;
   readonly hideUnnamedSystems?: boolean;
+  readonly platform?: NodeJS.Platform;
+  readonly useXwayland?: boolean;
   readonly logLines: readonly string[];
 }
 
@@ -206,6 +208,7 @@ export interface ModsBridge {
   readStagedMusic?(modId: string, optionId: string, relName: string): Promise<Uint8Array | null>;
   setDisplayOwner?(kind: string, modId: string | null): Promise<ModActionResult>;
   setHideUnnamedSystems?(hide: boolean): Promise<ModActionResult>;
+  setUseXwayland?(useXwayland: boolean): Promise<ModActionResult>;
   loadModStorage?(modId: string): Promise<Record<string, Uint8Array>>;
   flushModStorageDeltas?(modId: string, deltas: readonly ModStorageDelta[]): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   setModOverlays?(on: boolean): void;

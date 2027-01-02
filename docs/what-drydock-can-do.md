@@ -31,6 +31,9 @@
 | doors of your own | Make a Door from any leaf, with its motion |
 | to see and walk it | Preview: walking, flying and fighting by the game's rules; Stand Here |
 | to know what is wrong | Launch's checks, with fixes |
+| mods in OpenShores and Preview | OSM API 1.3 Mod Manager, portable `.wasm` non-mixin mods (fail-closed sandbox), native mixin mods, and animated `.osmm` v2 skeletal rigs with `.osma` clips |
+| ship NPC crew count | **NPC Crew** (`0–120` or **Auto**) in **Systems › Ship**, stored as `#osm1-x-immersive-npcs-crew-n{count}` |
+| Linux display mode | native Wayland by default, clean AppImage env stripping, Preview pointer-lock fallback, and **Linux Display › Use XWayland (X11)** in **Tools › Mods… › Advanced** |
 
 ## Rooms by hand
 

@@ -37,7 +37,7 @@ With the bundled `displays` kit mod (or any display pack or code mod), you can p
 
 - Select a part or face, switch to **Surface › Detailing**, and click **Make Mod Display** inside the right-hand **Marks and panel lines** group (it is not in **Materials** and not on the tool shelf).
 - Set **Display**, **Look**, **High Contrast**, **Scale (%)**, **Rise Up (+Z)**, and **Base Color**, then click **Flat Paint + Glow & Apply Display** (single undo step) or **Apply Display Tag Only**. For multi-face parts, **Extract Face to Display Part** separates your selected faces first; **Remove Display Tag** clears the tag.
-- To place a ready-made mod object or light instead, use **Interior › Furnish › Mods**, **Model › Shift+A › Mod Object…**, or **Make Mod Light** on the **Surface › Detailing** tool shelf.
+- To place a ready-made mod object, rigged `.osmm` v2 model (with `.osma` clips), or light instead, use **Interior › Furnish › Mods**, **Model › Shift+A › Mod Object…**, or **Make Mod Light** on the **Surface › Detailing** tool shelf.
 
 Mod display tags use `#osd1-<kind>`, `#osd2-<kind>`, or `#osm1-<tag-id>-<kind>` (for example `#osm1-dd-status` for the bundled `displays` mod) and preview live inside Drydock Preview. See [Mods and Play with Mods](mods.md) for byte limits, display ownership, and bundling display packs inside `.SoH` files.
 

@@ -66,12 +66,12 @@ Press **Shift+F5** to restart Preview after making any other edits to the design
 
 ## Mods in Preview
 
-Enabled WebAssembly code mods and signed asset packs run live inside Preview. The bundled Preview kit mods (`displays`, `announcer`, `immersion`, `part-fx`, `voice-default`, and `immersive-npcs`) start disabled by default (`default_enabled: false`) and run live in Preview once toggled on in **Tools › Mods…**:
+Enabled WebAssembly code mods and signed asset packs run live inside Preview. Non-mixin mods load `"wasm"` (preferred) or `"preview"` from `mod.json`, including WASM-only manifests (`"native": null`, `"native_linux": null`, `"wasm": "<id>.wasm"`). The bundled Preview kit mods (`displays`, `announcer`, `immersion`, `part-fx`, `voice-default`, and `immersive-npcs`) start disabled by default (`default_enabled: false`) and run live in Preview once toggled on in **Tools › Mods…**:
 
 - 2D telemetry displays and 3D holograms update from live Preview telemetry.
-- Animated tagged parts, fold-out displays, rigged models, dynamic lights, and particles react to power, alert level, FTL, landing gear, and damage.
+- Animated tagged parts, fold-out displays, skeletal `.osmm` v2 rigged models with `.osma` clips (up to 64 joints and 50,000 triangles per rig, 0.25 s crossfades), dynamic lights, and particles react to power, alert level, FTL, landing gear, and damage.
 - 3D audio plays computer voice callouts, alert klaxons, combat effects, and ambient room soundscapes.
-- When `immersive-npcs` is enabled, GPU-instanced NPC actors walk ships with 3D speech bubbles and crosshair `[E] Talk` dialogue cards.
+- When `immersive-npcs` 1.1.3 is enabled, GPU-instanced NPC actors walk ships with 3D speech bubbles, crosshair `[E] Talk` dialogue cards, and support for the **Systems › Ship › NPC Crew** count override (`0–120` or **Auto**, where `0` disables ambient ship crew).
 - Folders registered under **Tools › Mods… › Advanced › Dev Mod Folders** (or via **Mod Manager** → **Manage Mods…** on the Welcome screen) reload live when you click **Validate & Reload All**.
 
 See [Mods and Play with Mods](mods.md) for details.

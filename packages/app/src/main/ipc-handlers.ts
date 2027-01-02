@@ -2897,6 +2897,7 @@ export function createHandlers(d: HandlerDeps) {
               rigSummaries: meta.rigSummaries,
               ...(meta.modelMeshes ? { meshes: meta.modelMeshes } : {}),
               ...(meta.modelTextures ? { textures: meta.modelTextures } : {}),
+              ...(meta.modelClips ? { clips: meta.modelClips } : {}),
             });
           }
         } else if (m.pack_type === 'voice') {
